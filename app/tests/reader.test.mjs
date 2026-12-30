@@ -45,6 +45,11 @@ test('stored spelling, odd capitals and stray punctuation',() => {
   const v=values([line('- ViNya VERda.',60,200),line('Cellr Ombriu',30,600)],{ knownProducers: ['Celler Ombriu'] });
   assert.deepEqual([v.name,v.producer],['Vinya Verda','Celler Ombriu']);
 });
+test('exact stored names and producers win over earlier close matches',() => {
+  const v=values([line('CASA ALTA',60,200),line('CELLER PONT',30,600)],
+    { knownNames: ['Casa Alba','Casa Alta'],knownProducers: ['Celler Pons','Celler Pont'] });
+  assert.deepEqual([v.name,v.producer],['Casa Alta','Celler Pont']);
+});
 test('owned bottle: found by the label text, stranger rejected',() => {
   const bottle={ product: { name: 'Les Tres Pedres' },edition: { vintage: '2019' },variant: {} };
   const read=(...texts) => ({ lines: texts.map((text,i) => line(text,40,100*i)) });

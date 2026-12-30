@@ -23,6 +23,17 @@ test('identical bottles match regardless of case, accents, punctuation and space
   }), 'exact');
 });
 
+test('only conflicting known categories or alcohol strengths downgrade an exact match', () => {
+  for (const [part, field, first, second] of [['product', 'category', 'red', 'white'], ['variant', 'abv', 0, 12.5]]) {
+    const a = { ...bottle, [part]: { ...bottle[part], [field]: first } };
+    const b = { ...bottle, [part]: { ...bottle[part], [field]: second } };
+    assert.equal(bottleMatch(a, b), 'possible');
+    assert.equal(bottleMatch(a, a), 'exact');
+    assert.equal(bottleMatch(a, bottle), 'exact');
+    assert.equal(bottleMatch(bottle, a), 'exact');
+  }
+});
+
 test('different vintages do not match, even with other missing fields', () => {
   assert.equal(bottleMatch(bottle, { ...bottle, edition: { vintage: '2023' } }), undefined);
 });

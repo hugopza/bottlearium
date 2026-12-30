@@ -46,9 +46,9 @@ const compact=(s: string) => plain(s).replace(/[^a-z0-9]/g,'');
 // The spelling the user already has, when the reading is very close to it.
 function stored(value: string,known: string[]) {
   const v=compact(value);
-  return known.find(k => {
+  return known.find(k => compact(k)===v)??known.find(k => {
     const c=compact(k),slack=Math.min(2,Math.floor(c.length/5));
-    return c===v||(Math.abs(c.length-v.length)<=slack&&distance(c,v)<=slack&&c.replace(/\D/g,'')===v.replace(/\D/g,''));
+    return Math.abs(c.length-v.length)<=slack&&distance(c,v)<=slack&&c.replace(/\D/g,'')===v.replace(/\D/g,'');
   });
 }
 

@@ -63,7 +63,6 @@ export function Camera({ onPhoto, onClose }: {
       } catch {
         if (canOpen() && current === generation) {
           active = false;
-          modal.close();
           setError('No es pot obrir la càmera.');
         }
       } finally {
@@ -115,20 +114,20 @@ export function Camera({ onPhoto, onClose }: {
       if (preview.isConnected && location.hash === route) onPhoto(captured);
     } catch {
       if (preview.isConnected && location.hash === route) {
-        dialog.current?.close();
         setError('No s’ha pogut fer la foto.');
       }
     }
   }
 
-  if (error) return <p role="alert">{error}</p>;
   return <dialog ref={dialog} className="camera" aria-label="Escaneja" onCancel={(event) => {
     event.preventDefault();
     close();
   }}>
-    <video ref={video} autoPlay playsInline muted onPlaying={(event) => setReady(Boolean(event.currentTarget.srcObject))} />
+    <video ref={video} hidden={!!error} autoPlay playsInline muted onPlaying={(event) => setReady(Boolean(event.currentTarget.srcObject))} />
     <button type="button" className="glass-button camera-close" aria-label="Tanca" onClick={close}><Icon name="close" size={18} /></button>
-    <p className="camera-hint">Deixa l’ampolla sobre una taula, sense agafar-la</p>
-    <button type="button" className="camera-shutter" aria-label="Fes la foto" disabled={!ready} onClick={() => void takePhoto()} />
+    {error ? <p role="alert" className="status-panel" style={{ margin: '40vh 16px 0' }}>{error}</p> : <>
+      <p className="camera-hint">Deixa l’ampolla sobre una taula, sense agafar-la</p>
+      <button type="button" className="camera-shutter" aria-label="Fes la foto" disabled={!ready} onClick={() => void takePhoto()} />
+    </>}
   </dialog>;
 }

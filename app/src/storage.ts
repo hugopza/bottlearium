@@ -8,6 +8,8 @@ const publicationKey = (memoryId: string) => `publication-${memoryId}`;
 type Collection = { bottles: BottleView[]; memories: MemoryEntry[]; publications: Publication[]; aliases: Map<string, string> };
 export class DuplicateBottleError extends Error {}
 export class BottleChoiceError extends Error {}
+export class MissingEntryError extends Error {}
+export type EditTarget = 'memory' | 'publication' | 'pending';
 
 function request<T>(operation: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -67,19 +69,25 @@ export function matchingBottles(view: BottleView, bottles: BottleView[], similar
 
 async function groupLegacyBottles(transaction: IDBTransaction) {
   const views = await readBottles(transaction);
-  const canonical = new Map<string, string>();
+  const canonical = new Map<string, BottleView[]>();
   const aliases = new Map<string, string>();
   const bottles = transaction.objectStore('bottles');
   // Keep the original bottle data and resolve old links to the oldest bottle.
   for (const view of views.sort((a, b) => a.bottle.addedAt.localeCompare(b.bottle.addedAt))) {
     if (isExampleBottle(view.bottle.id) || !view.product.name.trim()) continue;
     const key = bottleIdentityKey(view);
-    const canonicalId = canonical.get(key);
-    if (canonicalId) {
+    const candidates = canonical.get(key) ?? [];
+    const match = candidates.find((candidate) => bottleMatch(view, candidate) === 'exact');
+    if (match) {
+      // Remember known values so a blank in the oldest bottle cannot bridge two conflicting ones.
+      match.product.category ??= view.product.category;
+      match.variant.abv ??= view.variant.abv;
+      const canonicalId = match.bottle.id;
       bottles.put({ ...view.bottle, canonicalId });
       aliases.set(view.bottle.id, canonicalId);
     } else {
-      canonical.set(key, view.bottle.id);
+      candidates.push({ ...view, product: { ...view.product }, variant: { ...view.variant } });
+      canonical.set(key, candidates);
     }
   }
   if (!aliases.size) return;
@@ -190,13 +198,24 @@ export class CollectionStore {
     }
   }
 
-  saveMemory(memory: Memory, sharing: Sharing | null, token: string) {
+  saveMemory(memory: Memory, sharing: Sharing | null, token: string, editing?: EditTarget) {
     return this.transact(['bottles', 'memories', 'publications'], 'readwrite', async (transaction) => {
+      const memories = transaction.objectStore('memories');
+      const publications = transaction.objectStore('publications');
+      const current: MemoryEntry | undefined = editing ? await request(memories.get(memory.id)) : undefined;
+      if (editing && !current) throw new MissingEntryError('El record ja no existeix.');
       const bottle = await request(transaction.objectStore('bottles').get(memory.bottleId));
       if (!bottle) throw new Error('Bottle missing');
-      const publication = await request(transaction.objectStore('publications').get(publicationKey(memory.id)));
-      const pending = sharing || publication ? { token, sharing } : undefined;
-      transaction.objectStore('memories').put({ ...memory, pending });
+      const publication: Publication | undefined = await request(publications.get(publicationKey(memory.id)));
+      if (!publication && (editing === 'publication' || (editing === 'pending' && !current?.pending?.sharing))) {
+        throw new MissingEntryError('La publicació ja no existeix.');
+      }
+      const precision = ['none', 'region', 'exact'];
+      if (publication && (!sharing || (publication.sharing.audience === 'public' && sharing.audience === 'followers')
+        || precision.indexOf(sharing.precision) < precision.indexOf(publication.sharing.precision))) {
+        publications.delete(publication.id);
+      }
+      memories.put({ ...memory, pending: sharing ? { token, sharing } : undefined });
     });
   }
 
@@ -268,9 +287,10 @@ export async function saveMemoryAndPublication(
   store: Pick<CollectionStore, 'saveMemory' | 'finishPublication'>,
   memory: Memory,
   sharing: Sharing | null,
-  token = crypto.randomUUID(),
+  token: string = crypto.randomUUID(),
+  editing?: EditTarget,
 ) {
-  await store.saveMemory(memory, sharing, token);
+  await store.saveMemory(memory, sharing, token, editing);
   try {
     await store.finishPublication(memory.id, token);
     return true;

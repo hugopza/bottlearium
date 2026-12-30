@@ -3,8 +3,8 @@ import type { FormEvent } from 'react';
 import type { BottleView, Category, Memory, MemoryEntry, Photo, Publication, Sharing } from './model.ts';
 import { bottleName, categories, displayDate, localDate, projectMemory } from './model.ts';
 import { BackLink, BottleArt, FilePicker, Icon, Location, PhotoImage, Photos, usePhotoUpload } from './ui.tsx';
-import { BottleChoiceError, DuplicateBottleError, matchingBottles, saveMemoryAndPublication } from './storage.ts';
-import type { CollectionStore } from './storage.ts';
+import { BottleChoiceError, DuplicateBottleError, MissingEntryError, matchingBottles, saveMemoryAndPublication } from './storage.ts';
+import type { CollectionStore, EditTarget } from './storage.ts';
 import type { Collection } from './pages.tsx';
 import { Camera } from './Camera.tsx';
 import { useLabelReading } from './useLabelReading.ts';
@@ -15,6 +15,20 @@ export const audienceLabels = { followers: words.followers.title, public: 'Públ
 
 function field(data: FormData, name: string) {
   return String(data.get(name) ?? '').trim();
+}
+
+async function showSaved(refresh: () => Promise<void>, route: string, destination: string) {
+  // The write committed. Retry only the read, then let startup reopen the store if necessary.
+  try {
+    await refresh().catch(() => refresh());
+  } catch {
+    if (location.hash === route) {
+      history.replaceState(null, '', destination);
+      location.reload();
+    }
+    return;
+  }
+  if (location.hash === route) location.hash = destination;
 }
 
 export function BottleForm({ existing, collection, store, refresh }: {
@@ -76,8 +90,6 @@ export function BottleForm({ existing, collection, store, refresh }: {
     try {
       if (existing) await store.saveBottle(view);
       else await store.saveScan(view, trimmedMemory(memory), record.share ? record.sharing : null, choice, label.similar);
-      await refresh();
-      if (location.hash === route) location.hash = existing ? detail : `#/record/${memory.id}`;
     } catch (failure) {
       if (failure instanceof BottleChoiceError) {
         setChoice(undefined);
@@ -87,7 +99,10 @@ export function BottleForm({ existing, collection, store, refresh }: {
         setError(failure instanceof DuplicateBottleError ? 'Ja tens una altra ampolla idèntica.'
           : existing ? 'No s’ha pogut desar l’ampolla. Torna-ho a provar.' : 'No s’han pogut desar l’ampolla i el record. Torna-ho a provar.');
       }
-    } finally { setBusy(false); }
+      setBusy(false);
+      return;
+    }
+    await showSaved(refresh, route, existing ? detail : `#/record/${memory.id}`);
   }
 
   return <>
@@ -101,13 +116,14 @@ export function BottleForm({ existing, collection, store, refresh }: {
         if (details) details.open = true;
       }} onChange={(event) => {
         const changed = event.target as EventTarget;
-        if ((changed instanceof HTMLInputElement || changed instanceof HTMLSelectElement) && changed.name) label.touch(changed.name);
-        if (collection && event.target instanceof HTMLInputElement &&
-            ['name', 'producer', 'edition', 'vintage', 'volume'].includes(event.target.name)) {
+        if (!(changed instanceof HTMLInputElement || changed instanceof HTMLSelectElement) || !changed.name) return;
+        label.touch(changed.name);
+        if (collection && ['name', 'producer', 'edition', 'vintage', 'volume', 'category', 'abv'].includes(changed.name)) {
           setDraft(readBottle(new FormData(event.currentTarget)));
           setChoice(undefined);
         }
       }}>
+        <fieldset className="editor" disabled={busy}>
         {matches?.exact && <p className="status-panel" role="status"><strong>Ja la tens</strong> · {recordCount(matches.exact)}</p>}
         {matches && !matches.exact && matches.possible.length > 0 && <fieldset className="status-panel">
           <legend>Coincidències possibles</legend>
@@ -160,6 +176,7 @@ export function BottleForm({ existing, collection, store, refresh }: {
         <button className="button primary wide" disabled={busy || preparing || record.preparing}>
           {existing ? 'Desa l’ampolla' : record.share ? 'Desa i comparteix' : 'Desa'}
         </button>
+        </fieldset>
       </form>
     </section>}
   </>;
@@ -196,6 +213,11 @@ export function MemoryForm({ view, existing, publication, store, refresh }: {
 }) {
   const record = useMemoryDraft(view.bottle.id, view.bottle.photo ? [view.bottle.photo] : [], existing, publication);
   const { memory, preparing, share, sharing } = record;
+  const [editing] = useState<EditTarget | undefined>(() => {
+    if (!existing) return;
+    if (publication) return 'publication';
+    return existing.pending?.sharing ? 'pending' : 'memory';
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -204,13 +226,15 @@ export function MemoryForm({ view, existing, publication, store, refresh }: {
     if (busy || preparing) return;
     setBusy(true);
     setError('');
+    const route = location.hash;
     try {
-      await saveMemoryAndPublication(store, trimmedMemory(memory), share ? sharing : null);
-      await refresh();
-      location.hash = `#/record/${memory.id}`;
-    } catch {
-      setError('No s’ha pogut desar el record. Torna-ho a provar.');
-    } finally { setBusy(false); }
+      await saveMemoryAndPublication(store, trimmedMemory(memory), share ? sharing : null, undefined, editing);
+    } catch (failure) {
+      setError(failure instanceof MissingEntryError ? failure.message : 'No s’ha pogut desar el record. Torna-ho a provar.');
+      setBusy(false);
+      return;
+    }
+    await showSaved(refresh, route, `#/record/${memory.id}`);
   }
 
   return <section className="narrow">
@@ -218,9 +242,11 @@ export function MemoryForm({ view, existing, publication, store, refresh }: {
     <h1>{existing ? 'Edita el record' : 'Nou record'}</h1>
     <div className="form-bottle"><span className="mini-bottle"><BottleArt view={view} /></span><strong>{bottleName(view)}</strong></div>
     <form className="editor" onSubmit={submit}>
-      <MemoryFields record={record} previewMemory={memory} bottleLabel={bottleName(view)} busy={busy} />
-      {error && <p role="alert">{error}</p>}
-      <button className="button primary wide" disabled={busy || preparing}>{share ? 'Desa i comparteix' : 'Desa el record'}</button>
+      <fieldset className="editor" disabled={busy}>
+        <MemoryFields record={record} previewMemory={memory} bottleLabel={bottleName(view)} busy={busy} />
+        {error && <p role="alert">{error}</p>}
+        <button className="button primary wide" disabled={busy || preparing}>{share ? 'Desa i comparteix' : 'Desa el record'}</button>
+      </fieldset>
     </form>
   </section>;
 }

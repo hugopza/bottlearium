@@ -1,5 +1,8 @@
 import { BottleChoiceError, DuplicateBottleError, openCollection, saveMemoryAndPublication } from '../src/storage.ts';
 import { cleanPhoto } from '../src/photos.ts';
+import { createElement, act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { MemoryForm } from '../src/forms.tsx';
 
 const name = `bottlearium-test-${crypto.randomUUID()}`;
 const legacyName = `${name}-legacy`;
@@ -11,7 +14,7 @@ function assert(value, message) {
   if (!value) throw new Error(message);
 }
 
-function legacyCollection(first, duplicate, memory) {
+function legacyCollection(first, duplicate, memory, ...others) {
   const opening = indexedDB.open(legacyName, 1);
   opening.onupgradeneeded = () => {
     const database = opening.result;
@@ -21,7 +24,7 @@ function legacyCollection(first, duplicate, memory) {
     const transaction = opening.transaction;
     const memories = transaction.objectStore('memories');
     memories.createIndex('bottleId', 'bottleId');
-    for (const view of [first, duplicate]) {
+    for (const view of [first, duplicate, ...others]) {
       transaction.objectStore('products').put(view.product);
       transaction.objectStore('editions').put(view.edition);
       transaction.objectStore('variants').put(view.variant);
@@ -80,6 +83,23 @@ try {
   snapshot = await store.snapshot();
   assert(snapshot.publications.length === 1 && snapshot.publications[0].content.title === 'Edited', 'Edit did not update publication');
   assert(snapshot.publications[0].content.location === 'Exact fixture, Priorat', 'Exact location missing');
+  const publicExact = { audience: 'public', precision: 'exact' };
+  for (const restriction of [{ ...publicExact, precision: 'region' }, { ...publicExact, audience: 'followers' },
+    { ...publicExact, precision: 'none' }, null]) {
+    await saveMemoryAndPublication(store, memory, publicExact, 'public');
+    await store.saveMemory(memory, restriction, 'restrict');
+    snapshot = await store.snapshot();
+    assert(!snapshot.publications.length, 'Previous projection visible between transactions');
+    let stale;
+    try { await store.saveMemory(memory, publicExact, 'stale', 'publication'); }
+    catch (error) { stale = error; }
+    assert(stale?.message === 'La publicació ja no existeix.', 'Old publication edit replaced a pending restriction');
+    await store.finishPublication(memory.id, 'restrict');
+    const [updated] = (await store.snapshot()).publications;
+    assert(restriction ? updated.sharing.audience === restriction.audience && updated.sharing.precision === restriction.precision
+      : !updated, 'Retry did not respect restricted sharing');
+  }
+  passed.push('Restrictions take effect before publication completes');
   await store.saveMemory(memory, sharing, 'withdrawn');
   await store.withdraw(memory.id);
   await store.finishPublication(memory.id, 'withdrawn');
@@ -88,6 +108,25 @@ try {
   assert(snapshot.memories.some(({ id }) => id === memory.id), 'Withdrawal removed the record');
   passed.push('Editing, stale retry protection and withdrawal');
 
+  await saveMemoryAndPublication(store, memory, sharing, 'delete');
+  const other = await openCollection(name);
+  try {
+    for (const target of ['publication', 'memory']) {
+      if (target === 'publication') await other.withdraw(memory.id);
+      else await other.deleteMemory(memory.id);
+      let failure;
+      try {
+        await saveMemoryAndPublication(store, { ...memory, title: 'Stale' }, sharing, 'stale', target);
+      } catch (error) { failure = error; }
+      assert(failure?.message === (target === 'memory' ? 'El record ja no existeix.' : 'La publicació ja no existeix.'),
+        `Stale edit recreated a deleted ${target}`);
+      snapshot = await store.snapshot();
+      const current = snapshot.memories.find(({ id }) => id === memory.id);
+      assert(!snapshot.publications.length && (target === 'memory' ? !current : current?.title === '' && !current.pending),
+        'Stale edit wrote data');
+    }
+  } finally { other.close(); }
+  passed.push('Stale edits after withdrawal and deletion in another tab');
   await saveMemoryAndPublication(store, memory, sharing, 'delete');
   await store.deleteMemory(memory.id);
   snapshot = await store.snapshot();
@@ -164,9 +203,50 @@ try {
     'Failed record write left its new bottle');
   passed.push('Atomic scans, concurrent matches, retries, vintage, duplicate edit and explicit choices');
 
-  await legacyCollection(first, { ...repeat, bottle: { ...repeat.bottle, addedAt: '2025-05-20' } }, memory);
+  const rootElement = document.createElement('div');
+  const root = createRoot(rootElement);
+  const existing = (await store.snapshot()).memories.find(({ id }) => id === firstMemory.id);
+  const attempted = Promise.withResolvers();
+  let reads = 0;
+  async function refresh() {
+    if (++reads === 1) {
+      await store.saveMemory({ ...existing, title: 'Later edit' }, null, 'later');
+      attempted.resolve();
+      throw new Error('Simulated read failure');
+    }
+  }
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(() => root.render(createElement(MemoryForm, { view: first, existing, store, refresh })));
+    await act(async () => {
+      rootElement.querySelector('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await attempted.promise;
+    });
+    assert(!rootElement.querySelector('[role="alert"]') && reads === 2, 'Read failure reported as a failed save');
+    assert((await store.snapshot()).memories.find(({ id }) => id === existing.id).title === 'Later edit',
+      'Retry overwrote a later edit');
+  } finally {
+    act(() => root.unmount());
+    delete globalThis.IS_REACT_ACT_ENVIRONMENT;
+  }
+  passed.push('Refresh retry does not resubmit a saved form');
+
+  const white = scan('white', '2024');
+  const strong = scan('strong', '2024');
+  white.product.category = 'white';
+  white.variant.abv = 0;
+  strong.product.category = 'red';
+  strong.variant.abv = 14;
+  first.product.category = 'red';
+  first.variant.abv = 0;
+  await legacyCollection(first, { ...repeat, bottle: { ...repeat.bottle, addedAt: '2025-05-20' } }, memory, white, strong);
   const legacy = await openCollection(legacyName);
   try {
+    const before = await legacy.snapshot();
+    for (const view of [white, strong]) {
+      assert(before.bottles.some(({ bottle }) => bottle.id === view.bottle.id), 'Legacy conflict merged');
+      await legacy.deleteBottle(view);
+    }
     const migrated = await legacy.snapshot();
     assert(migrated.bottles.length === 1 && migrated.bottles[0].product.origin === 'Original', 'Legacy bottles were not grouped');
     assert(migrated.aliases.get(repeat.bottle.id) === first.bottle.id, 'Legacy link did not resolve');

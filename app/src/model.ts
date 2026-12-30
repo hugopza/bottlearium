@@ -90,7 +90,13 @@ export function bottleMatch(draft: BottleView, other: BottleView): 'exact' | 'po
   const [name, ...fields] = identity(draft);
   const [otherName, ...otherFields] = identity(other);
   if (name === undefined || name !== otherName) return;
-  if (fields.every((value, index) => value === otherFields[index])) return 'exact';
+  if (fields.every((value, index) => value === otherFields[index])) {
+    const { category } = draft.product;
+    const { abv } = draft.variant;
+    if (category && other.product.category && category !== other.product.category) return 'possible';
+    if (abv != null && other.variant.abv != null && abv !== other.variant.abv) return 'possible';
+    return 'exact';
+  }
   if (fields.every((value, index) => value === undefined || otherFields[index] === undefined || value === otherFields[index])) {
     return 'possible';
   }
