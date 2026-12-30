@@ -1,0 +1,82 @@
+import type { BottleView } from '../model.ts';
+
+// What the screens need from the social side. The browser version and the server version both implement SocialApi.
+
+/** A photo kept on this device, or the address of one on the server. */
+export type Picture = Blob | string;
+
+/** 'requested': waiting for a private profile to accept. */
+export type Relation = 'self' | 'none' | 'requested' | 'following';
+
+export type PersonRef = { id: string; handle: string; name: string; avatar?: Picture; example?: boolean };
+
+export type Person = PersonRef & {
+  bio?: string;
+  isPrivate: boolean;
+  relation: Relation;
+  /** false when the profile is private and not followed: only the name and the counts are shown. */
+  visible: boolean;
+  bottles: number;
+  followers: number;
+  following: number;
+  /** A few bottles to recognise the collection at a glance. */
+  preview: BottleView[];
+};
+
+export type Post = {
+  id: string;
+  author: PersonRef;
+  bottle: BottleView;
+  title: string;
+  comment: string;
+  /** Already reduced to the precision the author chose. */
+  location?: string;
+  /** Day of the memory, YYYY-MM-DD. */
+  date: string;
+  publishedAt: string;
+  rating?: number;
+  photos: Picture[];
+  likes: number;
+  liked: boolean;
+  saved: boolean;
+  comments: number;
+};
+
+export type PostComment = { id: string; author: PersonRef; text: string; createdAt: string; mine: boolean };
+
+export type Page<T> = { items: T[]; next?: string };
+
+export type ProfileChanges = { name?: string; handle?: string; bio?: string; avatar?: Picture | null; isPrivate?: boolean };
+
+export interface SocialApi {
+  me(): Promise<Person>;
+  updateMe(changes: ProfileChanges): Promise<Person>;
+
+  /** Own posts and those of the people followed, newest first. */
+  feed(after?: string): Promise<Page<Post>>;
+  post(id: string): Promise<Post | undefined>;
+  saved(after?: string): Promise<Page<Post>>;
+
+  person(handle: string): Promise<Person | undefined>;
+  posts(personId: string, after?: string): Promise<Page<Post>>;
+  /** The whole collection, for the list and the 3D cellar. Empty when the profile is not visible. */
+  cellar(personId: string): Promise<BottleView[]>;
+  followers(personId: string, after?: string): Promise<Page<Person>>;
+  following(personId: string, after?: string): Promise<Page<Person>>;
+
+  searchPeople(query: string, after?: string): Promise<Page<Person>>;
+  searchBottles(query: string, after?: string): Promise<Page<{ bottle: BottleView; owner: PersonRef }>>;
+
+  follow(personId: string): Promise<Relation>;
+  unfollow(personId: string): Promise<void>;
+  requests(): Promise<Person[]>;
+  answerRequest(personId: string, accept: boolean): Promise<void>;
+  block(personId: string): Promise<void>;
+  report(target: { personId: string } | { postId: string } | { commentId: string }, reason: string): Promise<void>;
+
+  like(postId: string, liked: boolean): Promise<void>;
+  save(postId: string, saved: boolean): Promise<void>;
+  comments(postId: string, after?: string): Promise<Page<PostComment>>;
+  addComment(postId: string, text: string): Promise<PostComment>;
+  deleteComment(commentId: string): Promise<void>;
+}
