@@ -4,7 +4,7 @@ import { bottleMetadata, bottleName, categories, displayDate } from './model.ts'
 import type { BottleView, MemoryEntry, Publication, PublicationContent } from './model.ts';
 import type { CollectionStore } from './storage.ts';
 import { audienceLabels } from './forms.tsx';
-import { BackLink, BottleArt, BottleLink, ConfirmAction, Icon, Location, Photos } from './ui.tsx';
+import { BackLink, BottleArt, BottleLink, ConfirmAction, Icon, Location, PhotoImage, Photos } from './ui.tsx';
 
 const Cellar3D = lazy(() => import('./Cellar3D.tsx'));
 export type Collection = Awaited<ReturnType<CollectionStore['snapshot']>>;
@@ -43,12 +43,12 @@ export function Cellar({ bottles, show3D, initialBottleId }: { bottles: BottleVi
         <input type="search" placeholder="Cerca una ampolla" value={query} onChange={(event) => setQuery(event.target.value)} />
       </label>
       <div className="filters fields">
-        <label>Categoria <select value={category} onChange={(event) => setCategory(event.target.value)}>
-          <option value="">Totes</option>
+        <label><span className="sr-only">Categoria</span><select value={category} onChange={(event) => setCategory(event.target.value)}>
+          <option value="">Totes les categories</option>
           {Object.entries(categories).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
         </select></label>
-        <label>Regió d’origen <select value={origin} onChange={(event) => setOrigin(event.target.value)}>
-          <option value="">Totes</option>
+        <label><span className="sr-only">Regió d’origen</span><select value={origin} onChange={(event) => setOrigin(event.target.value)}>
+          <option value="">Totes les regions</option>
           {origins.map((label) => <option key={label}>{label}</option>)}
         </select></label>
       </div>
@@ -72,24 +72,26 @@ function FeedCard({ view, linkBottle, example, published, memoryId, content, aud
   memoryId: string; content: PublicationContent; audience?: string; index: number;
 }) {
   const title = content.title || bottleName(view);
+  const count = example ? 1 : content.photos.length;
+  const name = <><Icon name="bottle" size={15} /><span>{bottleName(view)}</span></>;
   return <article className="feed-card">
     <header className="feed-author">
-      <span className={`avatar ${example ? 'example-avatar' : ''}`} aria-hidden="true"><Icon name={example ? 'book' : 'profile'} size={18} /></span>
+      <span className="avatar" aria-hidden="true"><Icon name={example ? 'book' : 'profile'} size={17} /></span>
       <div><strong>{example ? 'Exemple fictici' : 'Tu'}</strong>
-        <small>{displayDate(published)}{audience && ` · ${audience}`}</small></div>
+        <small>{[content.location, displayDate(content.date ?? published), audience].filter(Boolean).join(' · ')}</small></div>
     </header>
-    {content.photos.length > 0 && <Photos photos={content.photos} />}
-    {example && <div className={`feed-art scene-${index}`} aria-hidden="true">
-      <img src={index === 0 ? '/terraces.svg' : '/coast.svg'} alt="" />
-      <BottleArt view={view} />
-    </div>}
+    <div className="feed-media">
+      {count > 0 && <div className="feed-photos" tabIndex={count > 1 ? 0 : undefined}>
+        {example ? <img src={`/example-${index + 1}.webp`} alt="" />
+          : content.photos.map((photo, position) => <PhotoImage key={photo.id} photo={photo} alt={`Foto del record ${position + 1}`} />)}
+      </div>}
+      {count > 1 && <span className="feed-count">{count} fotos</span>}
+      {linkBottle ? <a className="feed-bottle" href={`#/ampolla/${view.bottle.id}`}>{name}</a> : <span className="feed-bottle">{name}</span>}
+    </div>
     <div className="feed-copy">
       <h2>{example ? title : <a href={`#/record/${memoryId}`}>{title}</a>}</h2>
-      {!example && content.date !== published.slice(0, 10) && <small>{displayDate(content.date)}</small>}
       {content.comment && <p className="comment">{content.comment}</p>}
-      <Location value={content.location} />
-      {content.rating && <div className="rating"><span aria-hidden="true">★</span> {content.rating} / 5</div>}
-      {linkBottle ? <BottleLink view={view} showPhoto={false} /> : <small>{bottleName(view)}</small>}
+      {content.rating && <div className="rating" role="img" aria-label={`${content.rating} de 5`}>{'★'.repeat(content.rating)}<span>{'★'.repeat(5 - content.rating)}</span></div>}
     </div>
   </article>;
 }
@@ -108,7 +110,7 @@ export function Home({ bottles, publications }: Pick<Collection, 'bottles' | 'pu
     }] : [];
   });
   const feed = [...examples, ...own].sort((a, b) => b.published.localeCompare(a.published) || a.id.localeCompare(b.id));
-  return <section className="feed"><h1>Inici</h1>
+  return <section className="feed"><h1 className="sr-only">Inici</h1>
     {feed.map(({ id, ...card }) => <FeedCard key={id} {...card} />)}
   </section>;
 }
@@ -126,7 +128,7 @@ export function Profile({ bottles, memories, publications }: Collection) {
       </dl>
     </div>
     <a className="cellar-preview" href="#/vinoteca/3d">
-      <img src="/cellar.svg" alt="" />
+      <img src="/cellar.webp" alt="" />
       <span>Visita la vinoteca <Icon name="arrow" size={18} /></span>
     </a>
     <div className="profile-links">

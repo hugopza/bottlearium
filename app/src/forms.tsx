@@ -277,7 +277,7 @@ function MemoryFields({ record, previewMemory, bottleLabel, busy, compact }: {
       {details}{photos}
     </details> : details}
     <fieldset className="sharing">
-      <legend><label className="checkbox"><input type="checkbox" checked={share} onChange={(event) => setShare(event.target.checked)} /> Compartir al feed</label></legend>
+      <legend><label className="switch"><input type="checkbox" role="switch" checked={share} onChange={(event) => setShare(event.target.checked)} /> Compartir al feed</label></legend>
       {share && <>
         <p className="muted">La publicació només es veurà en aquest navegador.</p>
         <div className="fields">

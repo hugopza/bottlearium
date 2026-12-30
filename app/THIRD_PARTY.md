@@ -22,7 +22,7 @@ Apache-2.0: https://www.apache.org/licenses/LICENSE-2.0
 | Large Floor Tiles 02 (Poly Haven) | Cut and rearranged in `public/tex/floor_*` | CC0 | https://polyhaven.com/a/large_floor_tiles_02 |
 | Dark Wood (Poly Haven) | Recoloured in `public/tex/wood_*` | CC0 | https://polyhaven.com/a/dark_wood |
 
-`public/tex/picture.webp`, everything in `public/cellar/`, the bottles and their neutral labels are made by this project,
+`public/tex/picture.webp`, `public/cellar.webp`, `public/example-*.webp` (views of this cellar), everything in `public/cellar/`, the bottles and their neutral labels are made by this project,
 with the scripts in `tools/cellar/` and the code in `src/cellar3d/`.
 
 CC0: https://creativecommons.org/publicdomain/zero/1.0/

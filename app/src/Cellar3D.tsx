@@ -74,7 +74,7 @@ export default function Cellar3D({ bottles, selectedBottleId, onSelect, onOpenBo
   }, [cellar, selectedBottleId]);
 
   if (failed) return <div className="pending-3d">
-    <img src="/cellar.svg" alt="" />
+    <img src="/cellar.webp" alt="" />
     <div><Icon name="cube" size={30} /><p>La vista 3D no està disponible.</p>
       <button className="button primary" onClick={onShowList}>Mostra la llista</button></div>
   </div>;
