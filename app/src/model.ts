@@ -4,7 +4,7 @@ export type Product = { id: string; name: string; producer?: string; category?: 
 export type Edition = { id: string; productId: string; name?: string; vintage?: string };
 export type Variant = { id: string; editionId: string; geometryId?: string; volume?: number; abv?: number };
 export type Photo = { id: string; blob: Blob };
-export type Bottle = { id: string; variantId: string; addedAt: string; photo?: Photo };
+export type Bottle = { id: string; variantId: string; addedAt: string; photo?: Photo; canonicalId?: string };
 
 export type BottleView = {
   bottle: Bottle;
@@ -61,6 +61,27 @@ export function projectMemory(memory: Memory, precision: Precision): Publication
 
 export function bottleName({ product, edition }: BottleView) {
   return [product.name, edition.name, edition.vintage].filter(Boolean).join(' ');
+}
+
+function identity({ product, edition, variant }: BottleView) {
+  return [product.name, product.producer, edition.name, edition.vintage, variant.volume].map((value) => {
+    const text = String(value ?? '').trim();
+    return text ? text.toLowerCase().normalize('NFD').replace(/[\p{M}\p{P}\s]/gu, '') : undefined;
+  });
+}
+
+export function bottleIdentityKey(view: BottleView) {
+  return JSON.stringify(identity(view));
+}
+
+export function bottleMatch(draft: BottleView, other: BottleView): 'exact' | 'possible' | undefined {
+  const [name, ...fields] = identity(draft);
+  const [otherName, ...otherFields] = identity(other);
+  if (name === undefined || name !== otherName) return;
+  if (fields.every((value, index) => value === otherFields[index])) return 'exact';
+  if (fields.every((value, index) => value === undefined || otherFields[index] === undefined || value === otherFields[index])) {
+    return 'possible';
+  }
 }
 
 export function bottleMetadata({ product, variant }: BottleView) {

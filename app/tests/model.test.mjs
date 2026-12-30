@@ -1,10 +1,47 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { projectMemory, publishableLocation } from '../src/model.ts';
-import { saveMemoryAndPublication } from '../src/storage.ts';
+import { bottleMatch, projectMemory, publishableLocation } from '../src/model.ts';
+import { matchingBottles, saveMemoryAndPublication } from '../src/storage.ts';
+import { exampleBottles } from '../src/examples.ts';
 
 const place = { region: ' Priorat ', exact: ' Pati interior ' };
 const memory = { id: 'memory-test', bottleId: 'bottle-test', title: '', comment: 'Text', date: '2025-05-01', photos: [], place };
+
+const bottle = {
+  bottle: { id: 'bottle-test' },
+  product: { name: 'Gran Reserva', producer: 'Celler de l’Àvia' },
+  edition: { name: 'Edició 1', vintage: '2024' },
+  variant: { volume: 750 },
+};
+
+test('identical bottles match regardless of case, accents, punctuation and spaces', () => {
+  assert.equal(bottleMatch(bottle, structuredClone(bottle)), 'exact');
+  assert.equal(bottleMatch(bottle, {
+    ...bottle,
+    product: { name: ' GRAN-RESERVA ', producer: 'Celler de l Avia' },
+    edition: { name: 'edicio.1', vintage: '2024' },
+  }), 'exact');
+});
+
+test('different vintages do not match, even with other missing fields', () => {
+  assert.equal(bottleMatch(bottle, { ...bottle, edition: { vintage: '2023' } }), undefined);
+});
+
+test('a discriminating field blank on only one bottle requires a choice', () => {
+  for (const [part, field] of [['product', 'producer'], ['edition', 'name'], ['edition', 'vintage'], ['variant', 'volume']]) {
+    const incomplete = { ...bottle, [part]: { ...bottle[part], [field]: undefined } };
+    assert.equal(bottleMatch(bottle, incomplete), 'possible');
+    assert.equal(bottleMatch(incomplete, bottle), 'possible');
+    assert.equal(bottleMatch(incomplete, incomplete), 'exact');
+  }
+});
+
+test('fictional examples are excluded from matching', () => {
+  const [example] = exampleBottles;
+  assert.deepEqual(matchingBottles({ ...example, bottle: { id: 'draft' } }, exampleBottles), {
+    exact: undefined, possible: [],
+  });
+});
 
 test('precision never substitutes exact text for an absent region', () => {
   assert.equal(publishableLocation(place, 'none'), undefined);

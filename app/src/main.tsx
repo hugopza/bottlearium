@@ -25,17 +25,18 @@ function Page({ path, data, store, refresh }: {
   const [section, id, action, step] = path.split('/');
   if (section === 'inici' && !id) return <Home {...data} />;
   if (section === 'vinoteca' && (!id || id === '3d') && !action) return <Cellar bottles={data.bottles} show3D={id === '3d'} />;
-  if (section === 'escaneja' && !id) return <BottleForm store={store} refresh={refresh} />;
+  if (section === 'escaneja' && !id) return <BottleForm collection={data} store={store} refresh={refresh} />;
   if (section === 'perfil' && !id) return <Profile {...data} />;
   if (section === 'perfil' && id === 'records' && !action) return <section className="narrow">
     <BackLink href="#/perfil">Perfil</BackLink><h1>Records</h1><MemoryList {...data} />
   </section>;
   if (section === 'ampolla') {
-    const view = data.bottles.find(({ bottle }) => bottle.id === id);
+    const bottleId = data.aliases.get(id) ?? id;
+    const view = data.bottles.find(({ bottle }) => bottle.id === bottleId);
     if (!view) return <Missing />;
     if (action === 'edita' && !step) return <BottleForm key={path} existing={view} store={store} refresh={refresh} />;
     if (action === 'record' && step === 'nou') return <MemoryForm key={path} view={view} store={store} refresh={refresh} />;
-    if (!action) return <BottleDetails key={path} view={view} memories={data.memories.filter((memory) => memory.bottleId === id)}
+    if (!action) return <BottleDetails key={path} view={view} memories={data.memories.filter((memory) => memory.bottleId === bottleId)}
       store={store} refresh={refresh} />;
   }
   if (section === 'record' && (!action || action === 'edita') && !step) {

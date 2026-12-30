@@ -1,11 +1,13 @@
-import { exampleBottles, exampleMemories } from './examples.ts';
-import { projectMemory } from './model.ts';
+import { exampleBottles, exampleMemories, isExampleBottle } from './examples.ts';
+import { bottleIdentityKey, bottleMatch, projectMemory } from './model.ts';
 import type { Bottle, BottleView, Edition, GeometryFamily, Memory, MemoryEntry, Product, Publication, Sharing, Variant } from './model.ts';
 
 const catalog = ['geometries', 'products', 'editions', 'variants', 'bottles'];
 const stores = [...catalog, 'memories', 'publications'];
 const publicationKey = (memoryId: string) => `publication-${memoryId}`;
-type Collection = { bottles: BottleView[]; memories: MemoryEntry[]; publications: Publication[] };
+type Collection = { bottles: BottleView[]; memories: MemoryEntry[]; publications: Publication[]; aliases: Map<string, string> };
+export class DuplicateBottleError extends Error {}
+export class BottleChoiceError extends Error {}
 
 function request<T>(operation: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -22,12 +24,75 @@ function writeBottle(transaction: IDBTransaction, view: BottleView) {
   transaction.objectStore('bottles').put(view.bottle);
 }
 
+function all<T>(transaction: IDBTransaction, store: string): Promise<T[]> {
+  return request(transaction.objectStore(store).getAll());
+}
+
+async function readBottles(transaction: IDBTransaction): Promise<BottleView[]> {
+  const [geometries, products, editions, variants, bottles] = await Promise.all([
+    all<GeometryFamily>(transaction, 'geometries'), all<Product>(transaction, 'products'),
+    all<Edition>(transaction, 'editions'), all<Variant>(transaction, 'variants'), all<Bottle>(transaction, 'bottles'),
+  ]);
+  const productsById = new Map(products.map((product) => [product.id, product]));
+  const editionsById = new Map(editions.map((edition) => [edition.id, edition]));
+  const variantsById = new Map(variants.map((variant) => [variant.id, variant]));
+  const geometriesById = new Map(geometries.map((geometry) => [geometry.id, geometry]));
+  return bottles.flatMap((bottle) => {
+    const variant = variantsById.get(bottle.variantId);
+    const edition = variant && editionsById.get(variant.editionId);
+    const product = edition && productsById.get(edition.productId);
+    if (!variant || !edition || !product) return [];
+    const geometry = variant.geometryId ? geometriesById.get(variant.geometryId) : undefined;
+    return [{ bottle, variant, edition, product, geometry }];
+  });
+}
+
+export function matchingBottles(view: BottleView, bottles: BottleView[]) {
+  const matches = bottles.filter(({ bottle }) => !bottle.canonicalId && !isExampleBottle(bottle.id) && bottle.id !== view.bottle.id);
+  return {
+    exact: matches.find((other) => bottleMatch(view, other) === 'exact'),
+    possible: matches.filter((other) => bottleMatch(view, other) === 'possible'),
+  };
+}
+
+async function groupLegacyBottles(transaction: IDBTransaction) {
+  const views = await readBottles(transaction);
+  const canonical = new Map<string, string>();
+  const aliases = new Map<string, string>();
+  const bottles = transaction.objectStore('bottles');
+  // Keep the original bottle data and resolve old links to the oldest bottle.
+  for (const view of views.sort((a, b) => a.bottle.addedAt.localeCompare(b.bottle.addedAt))) {
+    if (isExampleBottle(view.bottle.id) || !view.product.name.trim()) continue;
+    const key = bottleIdentityKey(view);
+    const canonicalId = canonical.get(key);
+    if (canonicalId) {
+      bottles.put({ ...view.bottle, canonicalId });
+      aliases.set(view.bottle.id, canonicalId);
+    } else {
+      canonical.set(key, view.bottle.id);
+    }
+  }
+  if (!aliases.size) return;
+  await Promise.all(['memories', 'publications'].map(async (name) => {
+    const entries = await all<MemoryEntry | Publication>(transaction, name);
+    const store = transaction.objectStore(name);
+    for (const entry of entries) {
+      const bottleId = aliases.get(entry.bottleId);
+      if (bottleId) store.put({ ...entry, bottleId });
+    }
+  }));
+}
+
 export async function openCollection(name = 'bottlearium'): Promise<CollectionStore> {
-  const opening = indexedDB.open(name, 1);
-  opening.onupgradeneeded = () => {
+  const opening = indexedDB.open(name, 2);
+  opening.onupgradeneeded = (event) => {
     const database = opening.result;
-    for (const store of stores) database.createObjectStore(store, { keyPath: 'id' });
     const transaction = opening.transaction!;
+    if (event.oldVersion === 1) {
+      void groupLegacyBottles(transaction).catch(() => transaction.abort());
+      return;
+    }
+    for (const store of stores) database.createObjectStore(store, { keyPath: 'id' });
     transaction.objectStore('memories').createIndex('bottleId', 'bottleId');
     for (const view of exampleBottles) writeBottle(transaction, view);
     for (const memory of exampleMemories) transaction.objectStore('memories').put(memory);
@@ -66,34 +131,41 @@ export class CollectionStore {
 
   snapshot(): Promise<Collection> {
     return this.transact(stores, 'readonly', async (transaction) => {
-      function all<T>(store: string): Promise<T[]> {
-        return request(transaction.objectStore(store).getAll());
-      }
-      const [geometries, products, editions, variants, bottles, memories, publications] = await Promise.all([
-        all<GeometryFamily>('geometries'), all<Product>('products'), all<Edition>('editions'),
-        all<Variant>('variants'), all<Bottle>('bottles'), all<MemoryEntry>('memories'), all<Publication>('publications'),
+      const [bottles, memories, publications] = await Promise.all([
+        readBottles(transaction), all<MemoryEntry>(transaction, 'memories'), all<Publication>(transaction, 'publications'),
       ]);
-      const productsById = new Map(products.map((product) => [product.id, product]));
-      const editionsById = new Map(editions.map((edition) => [edition.id, edition]));
-      const variantsById = new Map(variants.map((variant) => [variant.id, variant]));
-      const geometriesById = new Map(geometries.map((geometry) => [geometry.id, geometry]));
-      return {
-        bottles: bottles.flatMap((bottle) => {
-          const variant = variantsById.get(bottle.variantId);
-          const edition = variant && editionsById.get(variant.editionId);
-          const product = edition && productsById.get(edition.productId);
-          if (!variant || !edition || !product) return [];
-          const geometry = variant.geometryId ? geometriesById.get(variant.geometryId) : undefined;
-          return [{ bottle, variant, edition, product, geometry }];
-        }),
-        memories,
-        publications,
-      };
+      const aliases = new Map(bottles.flatMap(({ bottle }) => bottle.canonicalId ? [[bottle.id, bottle.canonicalId]] : []));
+      return { bottles: bottles.filter(({ bottle }) => !bottle.canonicalId), memories, publications, aliases };
     });
   }
 
   saveBottle(view: BottleView) {
-    return this.transact(catalog, 'readwrite', (transaction) => writeBottle(transaction, view));
+    return this.transact(catalog, 'readwrite', async (transaction) => {
+      if (matchingBottles(view, await readBottles(transaction)).exact) throw new DuplicateBottleError();
+      writeBottle(transaction, view);
+    });
+  }
+
+  async saveScan(view: BottleView, memory: Memory, sharing: Sharing | null, choice?: string | null) {
+    const token = memory.id;
+    await this.transact([...catalog, 'memories'], 'readwrite', async (transaction) => {
+      const memories = transaction.objectStore('memories');
+      if (await request(memories.get(memory.id))) return;
+      const { exact, possible } = matchingBottles(view, await readBottles(transaction));
+      const selected = exact ?? possible.find(({ bottle }) => bottle.id === choice);
+      if (!selected && ((choice === undefined && possible.length) || typeof choice === 'string')) {
+        throw new BottleChoiceError();
+      }
+      if (!selected) writeBottle(transaction, view);
+      memories.add({
+        ...memory, bottleId: selected?.bottle.id ?? view.bottle.id,
+        pending: sharing ? { token, sharing } : undefined,
+      });
+    });
+    if (sharing) {
+      try { await this.finishPublication(memory.id, token); }
+      catch { /* The saved memory retains the pending publication. */ }
+    }
   }
 
   saveMemory(memory: Memory, sharing: Sharing | null, token: string) {
@@ -152,15 +224,20 @@ export class CollectionStore {
   deleteBottle(view: BottleView) {
     return this.transact(stores, 'readwrite', async (transaction) => {
       const memories = transaction.objectStore('memories');
-      const keys = await request(memories.index('bottleId').getAllKeys(view.bottle.id));
+      const [keys, bottles] = await Promise.all([
+        request(memories.index('bottleId').getAllKeys(view.bottle.id)),
+        readBottles(transaction),
+      ]);
       for (const key of keys) {
         memories.delete(key);
         transaction.objectStore('publications').delete(publicationKey(String(key)));
       }
-      transaction.objectStore('bottles').delete(view.bottle.id);
-      transaction.objectStore('variants').delete(view.variant.id);
-      transaction.objectStore('editions').delete(view.edition.id);
-      transaction.objectStore('products').delete(view.product.id);
+      for (const { bottle, variant, edition, product } of [view, ...bottles.filter(({ bottle }) => bottle.canonicalId === view.bottle.id)]) {
+        transaction.objectStore('bottles').delete(bottle.id);
+        transaction.objectStore('variants').delete(variant.id);
+        transaction.objectStore('editions').delete(edition.id);
+        transaction.objectStore('products').delete(product.id);
+      }
     });
   }
 }

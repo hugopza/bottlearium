@@ -26,6 +26,10 @@ export const exampleBottles: BottleView[] = labels.map(({ name, producer, vintag
   };
 });
 
+export function isExampleBottle(id: string) {
+  return exampleBottles.some(({ bottle }) => bottle.id === id);
+}
+
 export const exampleMemories: Memory[] = [
   {
     id: 'example-memory-1', bottleId: 'example-1', title: 'Un vespre entre vinyes',

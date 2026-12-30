@@ -1,13 +1,40 @@
-import { openCollection, saveMemoryAndPublication } from '../src/storage.ts';
+import { BottleChoiceError, DuplicateBottleError, openCollection, saveMemoryAndPublication } from '../src/storage.ts';
 import { cleanPhoto } from '../src/photos.ts';
 
 const name = `bottlearium-test-${crypto.randomUUID()}`;
+const legacyName = `${name}-legacy`;
 const result = document.getElementById('result');
 let store;
 const passed = [];
 
 function assert(value, message) {
   if (!value) throw new Error(message);
+}
+
+function legacyCollection(first, duplicate, memory) {
+  const opening = indexedDB.open(legacyName, 1);
+  opening.onupgradeneeded = () => {
+    const database = opening.result;
+    for (const name of ['geometries', 'products', 'editions', 'variants', 'bottles', 'memories', 'publications']) {
+      database.createObjectStore(name, { keyPath: 'id' });
+    }
+    const transaction = opening.transaction;
+    const memories = transaction.objectStore('memories');
+    memories.createIndex('bottleId', 'bottleId');
+    for (const view of [first, duplicate]) {
+      transaction.objectStore('products').put(view.product);
+      transaction.objectStore('editions').put(view.edition);
+      transaction.objectStore('variants').put(view.variant);
+      transaction.objectStore('bottles').put(view.bottle);
+      memories.put({ ...memory, id: `memory-${view.bottle.id}`, bottleId: view.bottle.id });
+    }
+    const memoryId = `memory-${duplicate.bottle.id}`;
+    transaction.objectStore('publications').put({ id: `publication-${memoryId}`, memoryId, bottleId: duplicate.bottle.id });
+  };
+  return new Promise((resolve, reject) => {
+    opening.onerror = () => reject(opening.error);
+    opening.onsuccess = () => { opening.result.close(); resolve(); };
+  });
 }
 
 try {
@@ -72,6 +99,87 @@ try {
     'Bottle deletion left linked data');
   passed.push('Deletion operations cascade');
 
+  function scan(id, vintage, origin) {
+    return {
+      product: { id: `${id}-product`, name: 'Cuvée de prova', producer: 'Marca de prova', origin },
+      edition: { id: `${id}-edition`, productId: `${id}-product`, vintage },
+      variant: { id: `${id}-variant`, editionId: `${id}-edition`, volume: 750 },
+      bottle: { id, variantId: `${id}-variant`, photo, addedAt: '2025-05-19' },
+    };
+  }
+  const first = scan('scan-first', '2024', 'Original');
+  const repeat = scan('scan-repeat', '2024', 'Different');
+  const firstMemory = { ...memory, id: 'scan-memory-first' };
+  const repeatMemory = { ...memory, id: 'scan-memory-repeat' };
+  const finish = store.finishPublication;
+  store.finishPublication = async () => { throw new Error('Simulated publication failure'); };
+  await Promise.all([store.saveScan(first, firstMemory, sharing), store.saveScan(repeat, repeatMemory, sharing)]);
+  snapshot = await store.snapshot();
+  assert(snapshot.bottles.some(({ bottle, product }) => bottle.id === first.bottle.id && product.origin === 'Original'), 'Original bottle changed');
+  assert(!snapshot.bottles.some(({ bottle }) => bottle.id === repeat.bottle.id), 'Concurrent scans duplicated a bottle');
+  assert(snapshot.memories.filter(({ bottleId }) => bottleId === first.bottle.id).length === 2, 'Repeated scan lost a memory');
+  assert(snapshot.memories.find(({ id }) => id === repeatMemory.id).pending, 'Failed publication lost its retry intent');
+  store.finishPublication = finish;
+  await Promise.all([store.saveScan(repeat, repeatMemory, sharing), store.saveScan(repeat, repeatMemory, sharing)]);
+  snapshot = await store.snapshot();
+  assert(snapshot.memories.filter(({ bottleId }) => bottleId === first.bottle.id).length === 2, 'Retry duplicated a memory');
+  assert(snapshot.publications.filter(({ memoryId }) => memoryId === repeatMemory.id).length === 1, 'Retry duplicated publication');
+
+  const another = scan('scan-another', '2023');
+  await store.saveScan(another, { ...memory, id: 'scan-memory-another' }, null);
+  try {
+    await store.saveBottle({ ...another, edition: { ...another.edition, vintage: '2024' } });
+    throw new Error('Duplicate edit succeeded');
+  } catch (error) {
+    assert(error instanceof DuplicateBottleError, 'Duplicate edit failed for the wrong reason');
+  }
+  const incomplete = scan('scan-incomplete');
+  const incompleteMemory = { ...memory, id: 'scan-memory-incomplete' };
+  try {
+    await store.saveScan(incomplete, incompleteMemory, null);
+    throw new Error('Unconfirmed candidate succeeded');
+  } catch (error) {
+    assert(error instanceof BottleChoiceError, 'Unconfirmed candidate failed for the wrong reason');
+  }
+  snapshot = await store.snapshot();
+  assert(!snapshot.bottles.some(({ bottle }) => bottle.id === incomplete.bottle.id), 'Failed save left a bottle');
+  assert(!snapshot.memories.some(({ id }) => id === incompleteMemory.id), 'Failed save left a memory');
+  await store.saveScan(incomplete, incompleteMemory, null, another.bottle.id);
+  assert((await store.snapshot()).memories.find(({ id }) => id === incompleteMemory.id).bottleId === another.bottle.id,
+    'Explicit choice did not attach the memory');
+  await store.saveScan(incomplete, { ...incompleteMemory, id: 'scan-memory-new' }, null, null);
+  assert((await store.snapshot()).bottles.some(({ bottle }) => bottle.id === incomplete.bottle.id), 'Explicit new bottle was not saved');
+  const atomic = scan('scan-atomic', '2022');
+  const add = IDBObjectStore.prototype.add;
+  try {
+    IDBObjectStore.prototype.add = function () { throw new Error('Simulated record write failure'); };
+    await store.saveScan(atomic, { ...memory, id: 'scan-memory-atomic' }, null, null);
+    throw new Error('Unexpected successful scan');
+  } catch (error) {
+    assert(error.message === 'Simulated record write failure', 'Unexpected atomic scan error');
+  } finally {
+    IDBObjectStore.prototype.add = add;
+  }
+  assert(!(await store.snapshot()).bottles.some(({ bottle }) => bottle.id === atomic.bottle.id),
+    'Failed record write left its new bottle');
+  passed.push('Atomic scans, concurrent matches, retries, vintage, duplicate edit and explicit choices');
+
+  await legacyCollection(first, { ...repeat, bottle: { ...repeat.bottle, addedAt: '2025-05-20' } }, memory);
+  const legacy = await openCollection(legacyName);
+  try {
+    const migrated = await legacy.snapshot();
+    assert(migrated.bottles.length === 1 && migrated.bottles[0].product.origin === 'Original', 'Legacy bottles were not grouped');
+    assert(migrated.aliases.get(repeat.bottle.id) === first.bottle.id, 'Legacy link did not resolve');
+    assert(migrated.memories.length === 2 && migrated.memories.every(({ bottleId }) => bottleId === first.bottle.id),
+      'Legacy memories were not kept together');
+    assert(migrated.publications[0].bottleId === first.bottle.id, 'Legacy publication lost its bottle');
+    await legacy.deleteBottle(migrated.bottles[0]);
+    const deleted = await legacy.snapshot();
+    assert(!deleted.bottles.length && !deleted.aliases.size && !deleted.memories.length && !deleted.publications.length,
+      'Deleting a legacy group left linked data');
+  } finally { legacy.close(); }
+  passed.push('Legacy duplicates retain links, records and publications');
+
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 4;
   const jpeg = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg'));
@@ -91,4 +199,5 @@ try {
 } finally {
   store?.close();
   indexedDB.deleteDatabase(name);
+  indexedDB.deleteDatabase(legacyName);
 }

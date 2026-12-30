@@ -3,8 +3,10 @@ import type { FormEvent } from 'react';
 import type { BottleView, Category, Memory, MemoryEntry, Photo, Publication, Sharing } from './model.ts';
 import { bottleName, categories, displayDate, localDate, projectMemory } from './model.ts';
 import { BackLink, BottleArt, FilePicker, Icon, Location, PhotoImage, Photos, usePhotoUpload } from './ui.tsx';
+import { BottleChoiceError, DuplicateBottleError, matchingBottles, saveMemoryAndPublication } from './storage.ts';
 import type { CollectionStore } from './storage.ts';
-import { saveMemoryAndPublication } from './storage.ts';
+import type { Collection } from './pages.tsx';
+import { Camera } from './Camera.tsx';
 
 const defaultSharing: Sharing = { audience: 'followers', precision: 'none' };
 export const audienceLabels = { followers: 'Seguidors', public: 'Públic' };
@@ -13,110 +15,174 @@ function field(data: FormData, name: string) {
   return String(data.get(name) ?? '').trim();
 }
 
-export function BottleForm({ existing, store, refresh }: {
-  existing?: BottleView; store: CollectionStore; refresh: () => Promise<void>;
+export function BottleForm({ existing, collection, store, refresh }: {
+  existing?: BottleView; collection?: Collection; store: CollectionStore; refresh: () => Promise<void>;
 }) {
   const [id] = useState(() => existing?.bottle.id ?? crypto.randomUUID());
   const [photo, setPhoto] = useState<Photo | undefined>(existing?.bottle.photo);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [camera, setCamera] = useState(!existing);
+  const [draft, setDraft] = useState<BottleView>();
+  const [choice, setChoice] = useState<string | null>();
   const { upload, preparing, photoError } = usePhotoUpload(([first]) => setPhoto(first));
+  const record = useMemoryDraft(id, []);
+  const memory = photo ? { ...record.memory, photos: [photo, ...record.memory.photos] } : record.memory;
   const { bottle, product, edition, variant, geometry } = existing ?? {};
   const detail = `#/ampolla/${id}`;
+  const matches = draft && collection ? matchingBottles(draft, collection.bottles) : undefined;
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy || preparing) return;
-    const data = new FormData(event.currentTarget);
-    const name = field(data, 'name');
-    const nameInput = event.currentTarget.elements.namedItem('name') as HTMLInputElement;
-    if (!name) {
-      nameInput.setCustomValidity('Introdueix el nom de l’ampolla.');
-      nameInput.reportValidity();
-      return;
-    }
+  function readBottle(data: FormData): BottleView {
     const variantId = variant?.id ?? `${id}-variant`;
     const editionId = edition?.id ?? `${id}-edition`;
     const productId = product?.id ?? `${id}-product`;
+    return {
+      product: {
+        id: productId, name: field(data, 'name'), producer: field(data, 'producer') || undefined,
+        origin: field(data, 'origin') || undefined, category: (field(data, 'category') || undefined) as Category | undefined,
+      },
+      edition: { id: editionId, productId, name: field(data, 'edition') || undefined, vintage: field(data, 'vintage') || undefined },
+      variant: {
+        id: variantId, editionId, geometryId: variant?.geometryId,
+        volume: field(data, 'volume') ? Number(field(data, 'volume')) : undefined,
+        abv: field(data, 'abv') ? Number(field(data, 'abv')) : undefined,
+      },
+      bottle: { id, variantId, addedAt: bottle?.addedAt ?? new Date().toISOString(), photo },
+      geometry,
+    };
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || preparing || record.preparing || (!existing && (!photo || camera))) return;
+    const view = readBottle(new FormData(event.currentTarget));
+    if (!view.product.name) {
+      const input = event.currentTarget.elements.namedItem('name') as HTMLInputElement;
+      input.setCustomValidity('Introdueix el nom de l’ampolla.');
+      input.reportValidity();
+      return;
+    }
     setBusy(true);
     setError('');
+    const route = location.hash;
     try {
-      await store.saveBottle({
-        product: {
-          id: productId, name, producer: field(data, 'producer') || undefined,
-          origin: field(data, 'origin') || undefined, category: (field(data, 'category') || undefined) as Category | undefined,
-        },
-        edition: { id: editionId, productId, name: field(data, 'edition') || undefined, vintage: field(data, 'vintage') || undefined },
-        variant: {
-          id: variantId, editionId, geometryId: variant?.geometryId,
-          volume: field(data, 'volume') ? Number(field(data, 'volume')) : undefined,
-          abv: field(data, 'abv') ? Number(field(data, 'abv')) : undefined,
-        },
-        bottle: { id, variantId, addedAt: bottle?.addedAt ?? new Date().toISOString(), photo },
-        geometry,
-      });
+      if (existing) await store.saveBottle(view);
+      else await store.saveScan(view, trimmedMemory(memory), record.share ? record.sharing : null, choice);
       await refresh();
-      location.hash = detail;
-    } catch {
-      setError('No s’ha pogut desar l’ampolla. Torna-ho a provar.');
+      if (location.hash === route) location.hash = existing ? detail : `#/record/${memory.id}`;
+    } catch (failure) {
+      if (failure instanceof BottleChoiceError) {
+        setChoice(undefined);
+        setError('Revisa les coincidències i torna a desar.');
+        await refresh().catch(() => {});
+      } else {
+        setError(failure instanceof DuplicateBottleError ? 'Ja tens una altra ampolla idèntica.'
+          : existing ? 'No s’ha pogut desar l’ampolla. Torna-ho a provar.' : 'No s’han pogut desar l’ampolla i el record. Torna-ho a provar.');
+      }
     } finally { setBusy(false); }
   }
 
-  return <section className="narrow">
-    {existing && <BackLink href={detail}>Fitxa de l’ampolla</BackLink>}
-    <h1>{existing ? 'Edita l’ampolla' : 'Escaneja'}</h1>
-    <div className="scan-panel">
-      {photo ? <PhotoImage photo={photo} alt="Foto frontal de l’ampolla" /> : <div className="scan-frame"><Icon name="bottle" size={76} /></div>}
-      <div className="actions">
-        <FilePicker onFiles={upload} camera disabled={busy || preparing}><Icon name="camera" size={18} /> Càmera</FilePicker>
-        <FilePicker onFiles={upload} disabled={busy || preparing}><Icon name="image" size={18} /> Galeria</FilePicker>
-        {photo && <button className="button secondary" type="button" disabled={busy || preparing} onClick={() => setPhoto(undefined)}>Treu la foto</button>}
-      </div>
-      {preparing && <p role="status">Preparant les fotos…</p>}
-      {photoError && <p role="alert">{photoError}</p>}
-      {!existing && <p className="muted">Identificació manual de l’ampolla.</p>}
-    </div>
-    <form className="editor" onSubmit={submit}>
-      {!existing && <h2>Nova ampolla</h2>}
-      <label>Nom <input required name="name" defaultValue={product?.name} maxLength={100}
-        onChange={(event) => event.currentTarget.setCustomValidity('')} /></label>
-      <label>Marca <input name="producer" defaultValue={product?.producer} maxLength={100} /></label>
-      <div className="fields">
-        <label>Categoria <select name="category" defaultValue={product?.category ?? ''}>
-          <option value="">Sense especificar</option>
-          {Object.entries(categories).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
-        </select></label>
-        <label>Regió d’origen <input name="origin" defaultValue={product?.origin} maxLength={100} /></label>
-      </div>
-      <div className="fields">
-        <label>Edició <input name="edition" defaultValue={edition?.name} maxLength={80} /></label>
-        <label>Anyada <input name="vintage" type="number" min="1" max="9999" defaultValue={edition?.vintage} /></label>
-      </div>
-      <div className="fields">
-        <label>Volum (ml) <input name="volume" type="number" min="1" step="1" defaultValue={variant?.volume} /></label>
-        <label>Graduació (% vol.) <input name="abv" type="number" min="0" max="100" step="0.1" defaultValue={variant?.abv} /></label>
-      </div>
-      {error && <p role="alert">{error}</p>}
-      <button className="button primary wide" disabled={busy || preparing}>Desa l’ampolla</button>
-    </form>
-  </section>;
+  return <>
+    {camera && <Camera onPhoto={(captured) => { setPhoto(captured); setCamera(false); }}
+      onClose={() => { if (photo) setCamera(false); else location.hash = '#/inici'; }} />}
+    {(existing || photo) && <section className="narrow" hidden={camera}>
+      {existing && <BackLink href={detail}>Fitxa de l’ampolla</BackLink>}
+      <h1>{existing ? 'Edita l’ampolla' : 'Escaneja'}</h1>
+      <form className="editor" onSubmit={submit} onInvalid={(event) => {
+        const details = (event.target as HTMLElement).closest('details');
+        if (details) details.open = true;
+      }} onChange={(event) => {
+        if (collection && event.target instanceof HTMLInputElement &&
+            ['name', 'producer', 'edition', 'vintage', 'volume'].includes(event.target.name)) {
+          setDraft(readBottle(new FormData(event.currentTarget)));
+          setChoice(undefined);
+        }
+      }}>
+        {matches?.exact && <p className="status-panel" role="status"><strong>Ja la tens</strong> · {recordCount(matches.exact)}</p>}
+        {matches && !matches.exact && matches.possible.length > 0 && <fieldset className="status-panel">
+          <legend>Coincidències possibles</legend>
+          {matches.possible.map((candidate) => <label className="checkbox" key={candidate.bottle.id}>
+            <input required type="radio" name="bottleChoice" checked={choice === candidate.bottle.id}
+              onChange={() => { setChoice(candidate.bottle.id); setError(''); }} />
+            <span>{[candidate.product.producer, bottleName(candidate), candidate.variant.volume && `${candidate.variant.volume} ml`, recordCount(candidate)].filter(Boolean).join(' · ')}</span>
+          </label>)}
+          <label className="checkbox"><input required type="radio" name="bottleChoice" checked={choice === null}
+            onChange={() => { setChoice(null); setError(''); }} /> Crea una ampolla nova</label>
+        </fieldset>}
+        <div className="scan-panel">
+          {photo && <PhotoImage photo={photo} alt="Foto frontal de l’ampolla" />}
+          <div className="actions">
+            {existing ? <>
+              <FilePicker onFiles={upload} camera disabled={busy || preparing}><Icon name="camera" size={18} /> Càmera</FilePicker>
+              <FilePicker onFiles={upload} disabled={busy || preparing}><Icon name="image" size={18} /> Galeria</FilePicker>
+              {photo && <button className="button secondary" type="button" disabled={busy || preparing} onClick={() => setPhoto(undefined)}>Treu la foto</button>}
+            </> : <button className="button secondary" type="button" disabled={busy} onClick={() => setCamera(true)}>Torna a fer la foto</button>}
+          </div>
+          {preparing && <p role="status">Preparant les fotos…</p>}
+          {photoError && <p role="alert">{photoError}</p>}
+        </div>
+        {!existing && <h2>Ampolla</h2>}
+        <label>Nom <input required name="name" defaultValue={product?.name} maxLength={100}
+          onChange={(event) => event.currentTarget.setCustomValidity('')} /></label>
+        <label>Marca <input name="producer" defaultValue={product?.producer} maxLength={100} /></label>
+        <details className="editor-details" open={existing ? true : undefined}>
+          <summary>Més dades de l’ampolla</summary>
+          <div className="fields">
+            <label>Categoria <select name="category" defaultValue={product?.category ?? ''}>
+              <option value="">Sense especificar</option>
+              {Object.entries(categories).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
+            </select></label>
+            <label>Regió d’origen <input name="origin" defaultValue={product?.origin} maxLength={100} /></label>
+          </div>
+          <div className="fields">
+            <label>Edició <input name="edition" defaultValue={edition?.name} maxLength={80} /></label>
+            <label>Anyada <input name="vintage" type="number" min="1" max="9999" defaultValue={edition?.vintage} /></label>
+          </div>
+          <div className="fields">
+            <label>Volum (ml) <input name="volume" type="number" min="1" step="1" defaultValue={variant?.volume} /></label>
+            <label>Graduació (% vol.) <input name="abv" type="number" min="0" max="100" step="0.1" defaultValue={variant?.abv} /></label>
+          </div>
+        </details>
+        {!existing && <><h2>Record</h2><MemoryFields record={record} previewMemory={memory}
+          bottleLabel={draft ? bottleName(matches?.exact ?? draft) : 'Record'} busy={busy} compact /></>}
+        {error && <p role="alert">{error}</p>}
+        <button className="button primary wide" disabled={busy || preparing || record.preparing}>
+          {existing ? 'Desa l’ampolla' : record.share ? 'Desa i comparteix' : 'Desa'}
+        </button>
+      </form>
+    </section>}
+  </>;
+
+  function recordCount(view: BottleView) {
+    const count = collection?.memories.filter(({ bottleId }) => bottleId === view.bottle.id).length ?? 0;
+    return count === 1 ? '1 record' : `${count} records`;
+  }
+}
+
+function useMemoryDraft(bottleId: string, photos: Photo[], existing?: MemoryEntry, publication?: Publication) {
+  const [memory, setMemory] = useState<Memory>(() => existing ?? {
+    id: crypto.randomUUID(), bottleId, title: '', comment: '', date: localDate(),
+    place: { region: '', exact: '' }, photos,
+  });
+  const savedSharing = existing?.pending ? existing.pending.sharing : publication?.sharing;
+  const [sharing, setSharing] = useState(savedSharing ?? defaultSharing);
+  const [share, setShare] = useState(Boolean(savedSharing));
+  const photoUpload = usePhotoUpload((additional) =>
+    setMemory((value) => ({ ...value, photos: [...value.photos, ...additional] })));
+  return { memory, setMemory, sharing, setSharing, share, setShare, ...photoUpload };
+}
+
+function trimmedMemory(memory: Memory) {
+  return { ...memory, title: memory.title.trim(), comment: memory.comment.trim() };
 }
 
 export function MemoryForm({ view, existing, publication, store, refresh }: {
   view: BottleView; existing?: MemoryEntry; publication?: Publication; store: CollectionStore; refresh: () => Promise<void>;
 }) {
-  const [memory, setMemory] = useState<Memory>(() => existing ?? {
-    id: crypto.randomUUID(), bottleId: view.bottle.id, title: '', comment: '', date: localDate(),
-    place: { region: '', exact: '' }, photos: view.bottle.photo ? [view.bottle.photo] : [],
-  });
-  const savedSharing = existing?.pending ? existing.pending.sharing : publication?.sharing;
-  const [sharing, setSharing] = useState(savedSharing ?? defaultSharing);
-  const [share, setShare] = useState(Boolean(savedSharing));
+  const record = useMemoryDraft(view.bottle.id, view.bottle.photo ? [view.bottle.photo] : [], existing, publication);
+  const { memory, preparing, share, sharing } = record;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const { preparing, photoError, upload } = usePhotoUpload((photos) =>
-    setMemory((value) => ({ ...value, photos: [...value.photos, ...photos] })));
-  const preview = projectMemory(memory, sharing.precision);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -124,8 +190,7 @@ export function MemoryForm({ view, existing, publication, store, refresh }: {
     setBusy(true);
     setError('');
     try {
-      const cleanMemory: Memory = { ...memory, title: memory.title.trim(), comment: memory.comment.trim() };
-      await saveMemoryAndPublication(store, cleanMemory, share ? sharing : null);
+      await saveMemoryAndPublication(store, trimmedMemory(memory), share ? sharing : null);
       await refresh();
       location.hash = `#/record/${memory.id}`;
     } catch {
@@ -140,70 +205,87 @@ export function MemoryForm({ view, existing, publication, store, refresh }: {
     <h1>{existing ? 'Edita el record' : 'Nou record'}</h1>
     <div className="form-bottle"><span className="mini-bottle"><BottleArt view={view} /></span><strong>{bottleName(view)}</strong></div>
     <form className="editor" onSubmit={submit}>
-      <fieldset disabled={busy}>
-        <legend>Fotos</legend>
-        <div className="photo-edit">
-          {memory.photos.map((photo, index) => <div key={photo.id}>
-            <PhotoImage photo={photo} alt={`Foto del record ${index + 1}`} />
-            <button type="button" className="icon-button" aria-label={`Treu la foto ${index + 1}`}
-              onClick={() => setMemory({ ...memory, photos: memory.photos.filter((item) => item.id !== photo.id) })}>
-              <Icon name="close" size={17} />
-            </button>
-          </div>)}
-        </div>
-        <FilePicker multiple onFiles={upload} disabled={preparing}><Icon name="plus" size={18} /> Afegeix fotos</FilePicker>
-        {preparing && <p role="status">Preparant les fotos…</p>}
-        {photoError && <p role="alert">{photoError}</p>}
-      </fieldset>
-      <label>Títol del record (opcional) <input value={memory.title} maxLength={120}
-        onChange={(event) => setMemory({ ...memory, title: event.target.value })} /></label>
-      <label>Comentari <textarea rows={3} value={memory.comment} maxLength={2000}
-        onChange={(event) => setMemory({ ...memory, comment: event.target.value })} /></label>
-      <div className="fields">
-        <label>Data <input type="date" required value={memory.date}
-          onChange={(event) => setMemory({ ...memory, date: event.target.value })} /></label>
-        <label>Valoració (opcional) <select value={memory.rating ?? ''}
-          onChange={(event) => setMemory({ ...memory, rating: Number(event.target.value) || undefined })}>
-          <option value="">Sense valoració</option>
-          {[1, 2, 3, 4, 5].map((value) => <option key={value} value={value}>{value} / 5</option>)}
-        </select></label>
-      </div>
-      <fieldset>
-        <legend>Ubicació (opcional)</legend>
-        <div className="fields">
-          <label>Regió <input maxLength={100} value={memory.place.region}
-            onChange={(event) => setMemory({ ...memory, place: { ...memory.place, region: event.target.value } })} /></label>
-          <label>Lloc exacte <input maxLength={160} value={memory.place.exact}
-            onChange={(event) => setMemory({ ...memory, place: { ...memory.place, exact: event.target.value } })} /></label>
-        </div>
-      </fieldset>
-      <fieldset className="sharing">
-        <legend><label className="checkbox"><input type="checkbox" checked={share} onChange={(event) => setShare(event.target.checked)} /> Compartir al feed</label></legend>
-        {share && <>
-          <p className="muted">La publicació només es veurà en aquest navegador.</p>
-          <div className="fields">
-            <label>Audiència <select value={sharing.audience}
-              onChange={(event) => setSharing({ ...sharing, audience: event.target.value as Sharing['audience'] })}>
-              <option value="followers">Seguidors</option><option value="public">Públic</option>
-            </select></label>
-            <label>Precisió del lloc <select value={sharing.precision}
-              onChange={(event) => setSharing({ ...sharing, precision: event.target.value as Sharing['precision'] })}>
-              <option value="none">Cap</option><option value="region">Regió</option><option value="exact">Exacte</option>
-            </select></label>
-          </div>
-          <div className="share-preview">
-            <h2>Previsualització</h2>
-            <small>{audienceLabels[sharing.audience]}{preview.date ? ` · ${displayDate(preview.date)}` : ''}</small>
-            <strong>{preview.title.trim() || bottleName(view)}</strong>
-            <Photos photos={preview.photos} />
-            {preview.comment && <p className="comment">{preview.comment}</p>}
-            <Location value={preview.location} />
-            {preview.rating && <span>{preview.rating} / 5</span>}
-          </div>
-        </>}
-      </fieldset>
+      <MemoryFields record={record} previewMemory={memory} bottleLabel={bottleName(view)} busy={busy} />
       {error && <p role="alert">{error}</p>}
       <button className="button primary wide" disabled={busy || preparing}>{share ? 'Desa i comparteix' : 'Desa el record'}</button>
     </form>
   </section>;
+}
+
+function MemoryFields({ record, previewMemory, bottleLabel, busy, compact }: {
+  record: ReturnType<typeof useMemoryDraft>; previewMemory: Memory; bottleLabel: string; busy: boolean; compact?: boolean;
+}) {
+  const { memory, setMemory, sharing, setSharing, share, setShare, preparing, photoError, upload } = record;
+  const preview = projectMemory(previewMemory, sharing.precision);
+  const photos = <fieldset disabled={busy}>
+    <legend>Fotos</legend>
+    <div className="photo-edit">
+      {previewMemory.photos.map((photo, index) => <div key={photo.id}>
+        <PhotoImage photo={photo} alt={`Foto del record ${index + 1}`} />
+        {(!compact || index > 0) && <button type="button" className="icon-button" aria-label={`Treu la foto ${index + 1}`}
+          onClick={() => setMemory({ ...memory, photos: memory.photos.filter((item) => item.id !== photo.id) })}>
+          <Icon name="close" size={17} />
+        </button>}
+      </div>)}
+    </div>
+    <FilePicker multiple onFiles={upload} disabled={preparing}><Icon name="plus" size={18} /> Afegeix fotos</FilePicker>
+    {preparing && <p role="status">Preparant les fotos…</p>}
+    {photoError && <p role="alert">{photoError}</p>}
+  </fieldset>;
+  const details = <>
+    <div className="fields">
+      <label>Data <input type="date" required value={memory.date}
+        onChange={(event) => setMemory({ ...memory, date: event.target.value })} /></label>
+      <label>Valoració (opcional) <select value={memory.rating ?? ''}
+        onChange={(event) => setMemory({ ...memory, rating: Number(event.target.value) || undefined })}>
+        <option value="">Sense valoració</option>
+        {[1, 2, 3, 4, 5].map((value) => <option key={value} value={value}>{value} / 5</option>)}
+      </select></label>
+    </div>
+    <fieldset>
+      <legend>Ubicació (opcional)</legend>
+      <div className="fields">
+        <label>Regió <input maxLength={100} value={memory.place.region}
+          onChange={(event) => setMemory({ ...memory, place: { ...memory.place, region: event.target.value } })} /></label>
+        <label>Lloc exacte <input maxLength={160} value={memory.place.exact}
+          onChange={(event) => setMemory({ ...memory, place: { ...memory.place, exact: event.target.value } })} /></label>
+      </div>
+    </fieldset>
+  </>;
+
+  return <>
+    {!compact && photos}
+    <label>Títol del record (opcional) <input value={memory.title} maxLength={120}
+      onChange={(event) => setMemory({ ...memory, title: event.target.value })} /></label>
+    <label>Comentari <textarea rows={3} value={memory.comment} maxLength={2000}
+      onChange={(event) => setMemory({ ...memory, comment: event.target.value })} /></label>
+    {compact ? <details className="editor-details"><summary>Data, lloc, valoració i fotos</summary>
+      {details}{photos}
+    </details> : details}
+    <fieldset className="sharing">
+      <legend><label className="checkbox"><input type="checkbox" checked={share} onChange={(event) => setShare(event.target.checked)} /> Compartir al feed</label></legend>
+      {share && <>
+        <p className="muted">La publicació només es veurà en aquest navegador.</p>
+        <div className="fields">
+          <label>Audiència <select value={sharing.audience}
+            onChange={(event) => setSharing({ ...sharing, audience: event.target.value as Sharing['audience'] })}>
+            <option value="followers">Seguidors</option><option value="public">Públic</option>
+          </select></label>
+          <label>Precisió del lloc <select value={sharing.precision}
+            onChange={(event) => setSharing({ ...sharing, precision: event.target.value as Sharing['precision'] })}>
+            <option value="none">Cap</option><option value="region">Regió</option><option value="exact">Exacte</option>
+          </select></label>
+        </div>
+        <div className="share-preview">
+          <h2>Previsualització</h2>
+          <small>{audienceLabels[sharing.audience]}{preview.date ? ` · ${displayDate(preview.date)}` : ''}</small>
+          <strong>{preview.title.trim() || bottleLabel}</strong>
+          <Photos photos={preview.photos} />
+          {preview.comment && <p className="comment">{preview.comment}</p>}
+          <Location value={preview.location} />
+          {preview.rating && <span>{preview.rating} / 5</span>}
+        </div>
+      </>}
+    </fieldset>
+  </>;
 }
