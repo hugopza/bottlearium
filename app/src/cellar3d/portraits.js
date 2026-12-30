@@ -1,9 +1,10 @@
-import { look } from './look.js'
+import { hash, look } from './look.js'
+import { READY } from './ready.js'
 import { SHAPES, radiusAt } from './shapes.js'
 import { isOpening, opened, onOpening } from './turn.js'
 
 // Pictures of single bottles: asked for by the page, drawn one by one, kept on the device. No drawing code until one must be drawn.
-const VERSION = 1                                                     // raise it when the drawing changes
+const VERSION = 4                                                     // raise it when the drawing changes
 const KEEP = 12e6, IDLE = 1500, LINKS = 200                           // bytes on disk; ms before the renderer closes; pictures at hand
 export const TILT = .05, EDGE = .001
 
@@ -27,7 +28,7 @@ export function outline(bottle) {
     label: { x: mm(-f.r * .94), y: mm(-f.label[1]), width: mm(f.r * 1.88), height: mm(f.label[1] - f.label[0]), fill: l.paper },
   }
 }
-export function keyOf(bottle) { const { label, ...rest } = bottle.appearance ?? {}, p = label && [label.id, label.blob?.size, label.bottom, label.top, label.width]; return JSON.stringify([VERSION, bottle.name, bottle.vintage ?? '', bottle.origin ?? '', bottle.category ?? '', bottle.shape ?? '', p, rest.profile, rest.glass, rest.capsule, rest.capsuleFrom]) }
+export function keyOf(bottle) { const { label, ...rest } = bottle.appearance ?? {}, p = label && [label.id, label.blob?.size, label.bottom, label.top, label.width]; return JSON.stringify([VERSION, bottle.name, bottle.vintage ?? '', bottle.origin ?? '', bottle.category ?? '', bottle.shape ?? '', bottle.example ? 1 : 0, p, rest.profile, rest.glass, rest.capsule, rest.capsuleFrom]) }
 
 // ---- on the device: own database, oldest use goes first
 let database
@@ -45,6 +46,12 @@ async function read(key) {
     if (saved && Date.now() - saved.used > 864e5) store.put({ ...saved, used: Date.now() })
     return saved?.blob
   } catch { return undefined }                                        // private browsing: drawn again next time
+}
+// The bottles of the examples come drawn, as small files.
+export const readyName = key => hash(key).toString(36)
+async function finished(key) {
+  const name = readyName(key); if (!READY.has(name)) return undefined
+  try { const r = await fetch(`/examples/bottles/${name}.webp`); const b = r.ok ? await r.blob() : undefined; return b?.type.startsWith('image/') ? b : undefined } catch { return undefined }
 }
 async function save(list) {
   try {
@@ -68,7 +75,7 @@ const queue = new Map(); let working = false, failures = 0, wake
 onOpening(() => wake?.())
 export function request(key, bottle, show) {                          // returns a function that cancels, or lets the picture go
   let live = true, drop = () => {}
-  const give = l => { if (live) { drop = hold(l); show(l.url) } }
+  const give = l => { if (!live) return; if (l) { drop = hold(l); show(l.url) } else show() }
   const now = links.get(key); if (now) give(now)
   else {
     const job = queue.get(key) ?? { bottle, wants: new Set() }; queue.set(key, job); job.wants.add(give); wake?.(); void work()
@@ -85,12 +92,12 @@ async function work() {
     for (;;) {
       if (!queue.size) { if (artist) await Promise.race([pause(IDLE), new Promise(go => { wake = go })]); wake = undefined; if (!queue.size) break }
       const [key, job] = queue.entries().next().value
-      let blob = links.has(key) ? undefined : await read(key)
+      let blob = links.has(key) ? undefined : await finished(key) ?? await read(key)
       if (!blob && !links.has(key)) {
         if (isOpening()) { close(); await opened() }
-        if (failures > 2) { queue.delete(key); continue }             // no WebGL here: silhouettes stay
+        if (failures > 2) { queue.delete(key); for (const give of job.wants) give(); continue }   // no WebGL here: silhouettes stay
         try { artist ??= await start(); blob = await artist.draw(job.bottle); failures = 0; drawn.push({ key, blob }); if (drawn.length > 11) { void save(drawn); drawn = [] } }
-        catch { failures++; close(); if (failures > 2) queue.delete(key); continue }
+        catch { failures++; close(); continue }
       }
       const l = link(key, blob); queue.delete(key); for (const give of job.wants) give(l)
       await pause(0)

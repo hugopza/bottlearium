@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict'
+import { readdirSync, statSync } from 'node:fs'
 import test from 'node:test'
 import { look } from '../src/cellar3d/look.js'
 import { parts } from '../src/cellar3d/bottle.js'
-import { frame, keyOf, outline } from '../src/cellar3d/portraits.js'
+import { READY } from '../src/cellar3d/ready.js'
+import { isBeingRead, toDrawing } from '../src/bottleLook.ts'
+import { drawLabel } from '../src/cellar3d/labels.js'
+import { exampleBottles } from '../src/examples.ts'
+import { examplePeople } from '../src/social/examples.ts'
+import { frame, keyOf, outline, readyName } from '../src/cellar3d/portraits.js'
 import { outlineTable } from '../src/cellar3d/portrait.js'
 import { SHAPES, radiusAt } from '../src/cellar3d/shapes.js'
 
@@ -27,6 +33,16 @@ test('the real outline replaces the family and hand tremor goes away', () => {
   const { f } = look(bottle({ profile: shaken }))
   close(f.r / f.h, .11, .002); close(f.neck / f.h, .043, .002); assert.ok(f.shoulder / f.h > .55 && f.neckAt / f.h < .82)
   for (let y = .1; y < .5; y += .05) close(radiusAt(f, y * f.h), f.r, 2e-4)
+})
+
+test('a round shoulder and a sloping one stay as they were read, in both drawings', () => {
+  const read = fall => { const list = [[0, .1], [.013, .11], [.62, .11]]; for (let i = 1; i <= 12; i++) list.push([.62 + .012 * i, .044 + .066 * fall(i / 12)]); return [...list, [.88, .044], [.96, .044], [1, .03]] }
+  const shapes = [t => Math.sqrt(1 - t * t), t => 1 - t].map(read), at = (list, y) => { const i = list.findIndex(p => p[0] >= y), [a, b] = [list[i - 1], list[i]]; return a[1] + (b[1] - a[1]) * (y - a[0]) / (b[0] - a[0]) }
+  const drawn = shapes.map(p => { const l = look(bottle({ profile: p, capsuleFrom: .85 })); return { l, table: outlineTable(l).data } })
+  drawn.forEach(({ l: { f }, table }, k) => {
+    for (let i = 636; i <= 740; i += 4) { const y = i / 1000, real = at(shapes[k], y); close(radiusAt(f, y * f.h) / f.h, real, .11 * .03); close(table[Math.round(y * 1023) * 4] / f.h, real, .11 * .03) }
+  })
+  const [round, sloping] = drawn.map(({ l: { f } }) => radiusAt(f, .7 * f.h) / f.h); assert.ok(round - sloping > .012)
 })
 
 test('impossible readings are ignored, part by part', () => {
@@ -61,4 +77,28 @@ test('solid geometry in both drawings', () => {
     assert.ok(data.every(Number.isFinite)); for (let i = 40; i < 1000; i++) assert.ok(data[i * 4] > data[i * 4 + 2] + wall * .3, `${b.category} ${i}`)
     for (const g of Object.values(parts(l, 16))) { assert.ok(g.attributes.position.array.every(Number.isFinite)); g.dispose() }
   }
+})
+
+test('the examples come drawn as small files', () => {
+  const folder = new URL('../public/examples/bottles/', import.meta.url), files = readdirSync(folder)
+  assert.deepEqual(files.map(f => f.replace('.webp', '')).sort(), [...READY].sort())
+  for (const f of files) assert.ok(statSync(new URL(f, folder)).size < 4e4, f)
+  for (const view of [...exampleBottles, ...examplePeople.flatMap(p => p.bottles)]) assert.ok(READY.has(readyName(keyOf(toDrawing(view)))), `${view.product.name} is not drawn yet`)
+})
+
+test('only the examples get an invented label; a bottle of the user shows plain paper or the real one', () => {
+  const written = b => {
+    const done = [], c = new Proxy({}, { get: (_, k) => k === 'measureText' ? () => ({ width: 1 }) : (...a) => { done.push(k === 'fillText' ? a[0] : k) }, set: () => true })
+    drawLabel(c, b, 0, 0, 256, b.appearance?.label && {}); return done
+  }
+  const mine = { ...exampleBottles[0], bottle: { id: 'mine', variantId: 'v', addedAt: '' } }, look = written(toDrawing(mine))
+  assert.ok(written(toDrawing(exampleBottles[0])).includes(mine.product.name))
+  for (const used of ['stroke', 'strokeRect', 'drawImage', mine.product.name]) assert.ok(!look.includes(used), used)
+  const real = written(toDrawing({ ...mine, bottle: { ...mine.bottle, appearance: { label } } })); assert.ok(real.includes('drawImage') && !real.includes(mine.product.name))
+  assert.notEqual(keyOf(toDrawing(mine)), keyOf(toDrawing(exampleBottles[0])))
+})
+
+test('a bottle waits only while its photos are being read', () => {
+  const view = bottle => ({ ...exampleBottles[0], bottle: { id: 'mine', variantId: 'v', addedAt: '', ...bottle } }), photo = { id: 'p', blob: new Blob(['x']) }
+  assert.deepEqual([{}, { photo }, { labels: { front: photo } }, { photo, appearance: {} }].map(b => isBeingRead(view(b))), [false, true, true, false])
 })

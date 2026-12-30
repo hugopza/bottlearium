@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Cellar, CellarBottle, CellarSlots, CellarView } from './cellar3d/index.js';
+import { toDrawing } from './bottleLook.ts';
+import type { Cellar, CellarSlots, CellarView } from './cellar3d/index.js';
 import { bottleName } from './model.ts';
 import type { BottleView } from './model.ts';
 import { Icon } from './ui.tsx';
@@ -30,12 +31,6 @@ function saveSlots(slots: CellarSlots) {
   try { localStorage.setItem(slotsKey, JSON.stringify(slots)); } catch { /* The cellar works without saved places. */ }
 }
 
-// bottle.photo shows the whole bottle, so it is not used as a label.
-const toCellar = (view: BottleView): CellarBottle => ({
-  id: view.bottle.id, name: view.product.name, vintage: view.edition.vintage,
-  origin: view.product.origin, category: view.product.category, shape: view.geometry?.shape,
-});
-
 export default function Cellar3D({ bottles, selectedBottleId, onSelect, onOpenBottle, onShowList, onClose, visiting }: Cellar3DProps) {
   const container = useRef<HTMLDivElement>(null);
   const actions = useRef<HTMLDivElement>(null);
@@ -54,7 +49,7 @@ export default function Cellar3D({ bottles, selectedBottleId, onSelect, onOpenBo
         if (!active) return;
         if (!hasWebGL()) { setFailed(true); return; }
         const created = await createCellar(container.current!, {
-          bottles: latest.current.bottles.map(toCellar), slots: visiting ? {} : readSlots(),
+          bottles: latest.current.bottles.map(toDrawing), slots: visiting ? {} : readSlots(),
           onSlots: (slots) => { if (active && !visiting) saveSlots(slots); },
           onSelect: (id) => { if (active) latest.current.onSelect(id); },
           onView: (next) => { if (active) setView(next); },
@@ -71,7 +66,7 @@ export default function Cellar3D({ bottles, selectedBottleId, onSelect, onOpenBo
     return () => { active = false; mounted?.dispose(); };
   }, []);
 
-  useEffect(() => { cellar?.update(bottles.map(toCellar)); }, [cellar, bottles]);
+  useEffect(() => { cellar?.update(bottles.map(toDrawing)); }, [cellar, bottles]);
   useEffect(() => {
     if (cellar && cellar.selected !== selectedBottleId) cellar.select(selectedBottleId);
   }, [cellar, selectedBottleId]);

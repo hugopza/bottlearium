@@ -42,17 +42,18 @@ export function bottleMaterials(studio, cutout = false) {
       ${NV} float wet = 1. - smoothstep( vForm.x - .001, vForm.x, vP.y );
       reflectedLight.indirectDiffuse *= .02;
       float open = 1. - smoothstep( 20., 60., vSoak.y ), rise = clamp( vP.y / vForm.x, 0., 1. );   // open: pale drink, light crosses the bottle
-      vec3 wall = pow( diffuseColor.rgb, vec3( 1. + mix( .8 * pow( 1. - nv, 2. ), 1.1 * ( 1. / max( nv, .26 ) - 1. ), open ) ) );
+      float most = max( diffuseColor.r, max( diffuseColor.g, diffuseColor.b ) ) + 1e-4, thick = 1.1 * ( 1. / max( nv, .26 ) - 1. );
+      vec3 wall = mix( pow( diffuseColor.rgb, vec3( 1. + .8 * pow( 1. - nv, 2. ) ) ), pow( diffuseColor.rgb / most, vec3( 1. + .2 * thick ) ) * pow( most, 1. + thick ), open );   // darker towards the edge, in the same hue
       totalEmissiveRadiance += wall * behind( mix( 2.5, 1.5, open ), wet ) * mix( 1., 1.12 - .3 * rise * wet, open );
-      totalEmissiveRadiance += ${studio ? 0 : 1}. * open * wall * soft( envMapRotation * ( vLW * normalize( vN ) ), 5. ).rgb * envMapIntensity;   // pale wine gathers the light of the room
+      totalEmissiveRadiance += ${studio ? "0." : ".55"} * open * wall * soft( envMapRotation * ( vLW * normalize( vN ) ), 5. ).rgb * envMapIntensity;   // pale wine gathers the light of the room
       totalEmissiveRadiance += diffuseColor.rgb * ( .05 + 1.3 * pow( 1. - nv, 2.2 ) ) * saturate( vSoak.y * .01 - .6 ) * wet * soft( envMapRotation * ( vLW * normalize( vN ) ), 5. ).rgb * envMapIntensity;   // green of the wall itself, thicker towards the edge
       `], ...see( `1. - open * .5 * dot( wall, ${LUM} )` )]),
     clear: glassy(std({ roughness: studio ? .03 : .08, transparent: true, depthWrite: false, side: THREE.DoubleSide, envMapIntensity: 1 }), 'clear' + side, [
       ['#include <lights_fragment_end>', `#include <lights_fragment_end>
       float nv = abs( dot( normal, geometryViewDir ) ), base = smoothstep( .0105, .0065, vP.y );
       reflectedLight.indirectDiffuse *= 0.; vec3 seen = behind( 1.5, 0. );
-      totalEmissiveRadiance += seen * vec3( .80, .86, .82 ) * mix( 1., .55, pow( 1. - nv, 2. ) );`],
-      ['#include <opaque_fragment>', `diffuseColor.a = saturate( .05 + .8 * pow( 1. - nv, 2.6 ) + .7 * base + dot( totalSpecular, ${LUM} ) );\n#include <opaque_fragment>`]]),
+      totalEmissiveRadiance += seen * vec3( .80, .86, .82 ) * mix( 1., .55, pow( 1. - nv, 2. ) ) * mix( 1., .35 + .5 * smoothstep( .0, .011, vP.y ), base );`],
+      ['#include <opaque_fragment>', `diffuseColor.a = saturate( .015 + .8 * pow( 1. - nv, 2.6 ) + .7 * base + dot( totalSpecular, ${LUM} ) );\n#include <opaque_fragment>`]]),
     liquid: glassy(std({ transparent: cutout, roughness: .06, envMapIntensity: 1 }), 'liquid' + side, [['#include <lights_fragment_end>', `#include <lights_fragment_end>
       ${NV} float top = smoothstep( vForm.x - .0026, vForm.x - .0008, vP.y ), up = step( .9, vN.y );
       reflectedLight.indirectDiffuse *= 0.; reflectedLight.indirectSpecular *= .2 + .8 * up;
@@ -60,19 +61,20 @@ export function bottleMaterials(studio, cutout = false) {
       float height = clamp( ( vP.y - .009 ) / ( vForm.x - .009 ), 0., 1. );             // light pools low and in the middle, corners go deep
       deep = pow( deep, vec3( 1. ) + vec3( .10, .32, .5 ) * ( pow( across, 4. ) * 1.6 + height * .9 ) ) * ( 1.12 - .30 * height - .30 * pow( across, 5. ) );
       totalEmissiveRadiance += deep * mix( .5, 1., smoothstep( .0, .45, nv ) ) * mix( 1., .5, top * ( 1. - up ) ) * mix( 1., .8, smoothstep( .03, .009, vP.y ) );`], ...see( '1. - .7 * exp( - max( vSoak.r, max( vSoak.g, vSoak.b ) ) * .07 )' )]),
-    cap: glassy(std({ roughness: .44, metalness: studio ? .35 : .25, envMapIntensity: 1 }), cutout ? 'capc' : 'cap', [['#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+    cap: glassy(std({ roughness: .44, metalness: studio ? .35 : .25, envMapIntensity: studio ? 1.3 : 1 }), cutout ? 'capc' : 'cap', [['#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       if ( vForm.x > 0. ) { // tin capsule: two pressed rings, a side pleat and faint creases
         float y = vP.y - vForm.y, a = atan( vP.x, - vP.z ), g = 0.;
         for ( int i = 0; i < 2; i ++ ) { float u = ( y + .0205 + float( i ) * .0032 ) / .0006; g += u * exp( - u * u ) * .9; }
+        float by = vP.y * 1900.; g += ( fract( sin( floor( by ) * 12.9898 ) * 43758.5453 ) - .5 ) * .22 * max( 0., 1. - fwidth( by ) );   // turned on a lathe
         float s = ( abs( a ) - 1.95 - .03 * sin( vP.y * 300. ) ) / .035, c = step( a, 0. ) * s * exp( - s * s ) * .7;
         float f = .012 * sin( vP.y * 900. + 3. * sin( a * 5. ) ) * sin( a * 9. + vP.y * 260. );
         vec3 side = normalize( vec3( vP.z, 0., - vP.x ) ), dn = ( abs( vN.y ) < .5 ? 1. : 0. ) * ( vec3( 0., g + f, 0. ) + side * ( c + f ) );
         normal = normalize( normal + mat3( viewMatrix ) * ( vLW * dn ) );
-      }`], ['#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\nroughnessFactor += .02 * sin( vP.y * 700. + 4. * sin( atan( vP.x, vP.z ) * 6. ) );`]]),
+      }`], ['#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\nmetalnessFactor = max( metalnessFactor, vForm.x - 1. );`], ['#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\nroughnessFactor += .02 * sin( vP.y * 700. + 4. * sin( atan( vP.x, vP.z ) * 6. ) );`]]),
   }
 }
 export function labelMaterial(map, cols, studio, cutout = false) {
-  const m = new THREE.MeshStandardMaterial({ map, roughness: .85, envMapIntensity: studio ? .95 : .8 })
+  const m = new THREE.MeshStandardMaterial({ map, roughness: .85, envMapIntensity: studio ? 1.15 : .8 })
   m.onBeforeCompile = s => {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float cell; uniform float cols;')
       .replace('#include <uv_vertex>', '#include <uv_vertex>\nfloat row = floor( ( cell + .5 ) / cols ); vMapUv = ( vec2( cell - row * cols, cols - 1. - row ) + mix( vec2( .004 ), vec2( .996 ), uv ) ) / cols;')
@@ -99,7 +101,7 @@ export function buildBottles(list, mats, label, segs) {
       if (part === 'label') g.setAttribute('cell', inst(own, 1, b => [b.cell]))
       else {
         g.setAttribute('soak', inst(own, 4, b => part === 'glass' && clear ? [0, 0, 0, f.square > 2 ? f.r : 0] : [...b.l.soak.map(v => v * (b.l.rich ?? 1)), f.square > 2 ? f.r - .001 : 0]))
-        g.setAttribute('form', inst(own, 2, () => part === 'cap' ? [stopper ? 0 : 1, f.h] : [f.level, f.h]))
+        g.setAttribute('form', inst(own, 2, b => part === 'cap' ? [stopper ? 0 : 1 + b.l.metal * .9, f.h] : [f.level, f.h]))
       }
       if (part === 'glass' && clear) im.renderOrder = 2
       im.computeBoundingSphere(); group.add(im)
@@ -109,12 +111,12 @@ export function buildBottles(list, mats, label, segs) {
 }
 export const freeBottles = g => { for (const o of g.children) { o.geometry.dispose(); o.dispose() } g.removeFromParent() }
 
-// Photo studio: pale room, a paned window to the left, a strip to the right and black cards that draw the glass edges.
+// Photo studio: pale room, a tall soft light to the left, a strip to the right and black cards that draw the glass edges.
 export function studioScene() {
   const s = new THREE.Scene(), add = (g, c, k, x, y, z) => { const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(k), side: THREE.DoubleSide })); m.position.set(x, y, z); m.lookAt(0, 0, 0); s.add(m) }
-  s.add(new THREE.Mesh(new THREE.SphereGeometry(20, 32, 16), new THREE.MeshBasicMaterial({ color: new THREE.Color('#efe9df').multiplyScalar(.8), side: THREE.BackSide })))
-  add(new THREE.CircleGeometry(5.5, 40), '#fff8ee', 1.25, 0, -1, -14)                 // glow behind the bottle
-  for (const i of [0, 1]) for (const j of [0, 1, 2]) add(new THREE.PlaneGeometry(1.5, 1.7), '#fff6e8', 9, -7.2 + i * 1.75, -.6 + j * 1.95, 6.2 + i * 1.1)
+  s.add(new THREE.Mesh(new THREE.SphereGeometry(20, 32, 16), new THREE.MeshBasicMaterial({ color: new THREE.Color('#ece9e4').multiplyScalar(.85), side: THREE.BackSide })))
+  add(new THREE.CircleGeometry(5.5, 40), '#fffaf4', 1.3, 0, -1, -14)                 // glow behind the bottle
+  for (const [i, k] of [1.5, 2.6, 3.9, 5.4, 7].entries()) { const n = 1 - i * .012; add(new THREE.PlaneGeometry(3.4 - i * .7, 11 - i * .5), '#fffaf3', k, -6.4 * n, 1 * n, 6.8 * n) }   // brighter towards its middle
   add(new THREE.PlaneGeometry(.8, 7), '#fff1df', 6, 8.5, 1.5, 3.2)
   for (const x of [-1, 1]) add(new THREE.PlaneGeometry(3.2, 14), '#0b0a09', 1, x * 9, 0, -1.8)
   add(new THREE.PlaneGeometry(14, 6), '#3b352e', 1, 0, -9, 3)

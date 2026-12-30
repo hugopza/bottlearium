@@ -1,0 +1,56 @@
+// readAppearance(photos) reads on the device what the drawn bottle copies from the real one, in a throw-away worker.
+import type { Appearance } from '../model.ts';
+import type { Answer } from './worker.ts';
+
+export { suggestCategory } from './category.ts';
+
+export type BottlePhotos = {
+  /** Close photo of the front label: its pixels. The back label is only for the label reader. */
+  front?: Blob;
+  /** The whole bottle: shape, colours, capsule, and where the label sits. */
+  whole?: Blob;
+};
+
+/** The models could not be downloaded: worth trying again later. */
+export class DownloadError extends Error {}
+
+const PATIENCE = 90000, DOWNLOAD = 300000;
+let waiting: Promise<unknown> = Promise.resolve(); // one bottle, and one worker, at a time
+
+/**
+ * Whatever the photos show reliably, which may be nothing: `{}`. Rejects when `signal` aborts, with a `DownloadError`,
+ * or when the photos cannot be read. Not to be used while the label reader works: a phone may not have the memory for both.
+ */
+export function readAppearance(photos: BottlePhotos, signal?: AbortSignal): Promise<Appearance> {
+  const turn = waiting.then(() => read(photos, signal));
+  waiting = turn.catch(() => {});
+  return turn;
+}
+
+function read({ front, whole }: BottlePhotos, signal?: AbortSignal): Promise<Appearance> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+    const finish = (done: () => void) => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+      worker.terminate(); // Gives all its memory back.
+      done();
+    };
+    const abort = () => finish(() => reject(signal!.reason));
+    let timer = setTimeout(() => finish(() => reject(new DownloadError())), DOWNLOAD);
+    signal?.addEventListener('abort', abort);
+    worker.onerror = (event) => finish(() => reject(new Error(event.message)));
+    worker.onmessage = ({ data }: MessageEvent<Answer>) => {
+      if (data === 'ready') {
+        clearTimeout(timer);
+        timer = setTimeout(() => finish(() => reject(new Error('Timeout'))), PATIENCE);
+      } else if ('failed' in data) finish(() => reject(data.failed === 'download' ? new DownloadError() : new Error(data.failed)));
+      else finish(() => {
+        const { label, labelBlob, ...rest } = data;
+        resolve({ ...rest, ...(label && labelBlob && { label: { ...label, id: crypto.randomUUID(), blob: labelBlob } }) });
+      });
+    };
+    worker.postMessage({ front, whole, model: new URL('/models/bottle.onnx', location.href).href });
+  });
+}

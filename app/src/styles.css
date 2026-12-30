@@ -142,7 +142,6 @@ select {
 .memory-list a > svg { flex: none; color: var(--muted); }
 .list-art { height: 84px; width: 46px; flex: none; display: grid; place-items: center; }
 .list-art .bottle-image { filter: drop-shadow(2px 3px 3px #0003); }
-.list-art .bottle-photo { width: 46px; height: 68px; object-fit: cover; border-radius: 10px; }
 .row-copy, .memory-list a > span { flex: 1; min-width: 0; display: grid; gap: 2px; overflow-wrap: anywhere; }
 .row-copy strong { font-weight: 600; }
 .row-copy > span { color: var(--muted); font-size: .87rem; }
@@ -151,7 +150,6 @@ select {
 
 .detail-art { height: clamp(300px, 88vw, 400px); display: grid; place-items: center; background: linear-gradient(#f3efe5, #e9e2d3); border-radius: 26px; padding: 24px; margin-bottom: 18px; overflow: hidden; }
 .detail-art .bottle-image { filter: drop-shadow(0 12px 14px #0004); }
-.detail-art .bottle-photo { border-radius: 14px; }
 .producer { margin-top: -7px; }
 .narrow .actions { margin-block: 15px; }
 .record-section { margin: 24px 0 18px; }
@@ -182,6 +180,7 @@ body:has(.cellar-3d) :is(.site-header, .site-nav, .page-title) { display: none; 
 .cellar-actions .actions { flex: none; flex-wrap: nowrap; gap: 6px; }
 
 .scan-panel { margin-bottom: 20px; }
+.scan-drawing { display: flex; justify-content: center; height: 300px; margin-bottom: 18px; }
 .scan-panel p { margin-top: 10px; text-align: center; font-size: .88rem; color: var(--muted); }
 .scan-panel p:empty { display: none; }
 .scan-strip { display: flex; justify-content: center; gap: 14px; }
@@ -269,7 +268,6 @@ dialog::backdrop { background: #17201992; }
 dialog .actions { margin-top: 18px; margin-bottom: 0 !important; justify-content: flex-end; }
 [role="alert"] { color: var(--danger); }
 
-.bottle-photo { width: 100%; height: 100%; object-fit: contain; min-height: 0; }
 
 @media (max-width: 739px) {
   .site-header:not(.at-home) { display: none; }

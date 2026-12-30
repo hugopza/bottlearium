@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { openCollection } from './storage.ts';
 import type { CollectionStore } from './storage.ts';
 import { BottleForm, MemoryForm } from './forms.tsx';
+import { fillLooks } from './looks.ts';
 import { BottleDetails, Cellar, MemoryDetails, PersonCellar } from './pages.tsx';
 import type { Collection } from './pages.tsx';
 import { Icon } from './ui.tsx';
@@ -124,6 +125,8 @@ function App() {
     showFavorites(favoritesOf(collection));
     refreshQueries();
   }, [store]);
+  // Bottles saved before their photos were read. Whatever fails is tried again the next time the app opens.
+  useEffect(() => { if (store && data) void fillLooks(store, refresh).catch(() => {}); }, [store, data, refresh]);
   const api = useMemo(() => store && new LocalSocial(store), [store]);
   const session = useMemo<Session | undefined>(() => store && data && api && {
     api, store, collection: data, refresh, favorites,

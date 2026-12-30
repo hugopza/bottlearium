@@ -293,9 +293,23 @@ try {
     await labelled.saveBottle({ ...kept, bottle: { ...kept.bottle, labels: { front: picture('edited') } } });
     const edited = (await read()).bottle.labels;
     assert(edited.front.id === 'edited' && !edited.back, 'Edited labels did not persist');
+    const { bottle: photographed } = await read(), look = { glass: '#102030' };
+    await labelled.setAppearance(kept.bottle, { glass: '#ffffff' });
+    assert(!(await read()).bottle.appearance, 'The look of an earlier photo was kept');
+    await labelled.setAppearance(photographed, look);
+    const { appearance: _, ...edit } = (await read()).bottle;
+    await labelled.saveBottle({ ...await read(), bottle: { ...edit, favorite: 0 } });
+    assert((await read()).bottle.appearance.glass === look.glass, 'Editing lost the look that was read meanwhile');
+    await labelled.saveScan(scan('same', { photo: picture('third') }), note('labels-three'), null);
+    assert((await read()).bottle.appearance.glass === look.glass, 'A repeated scan lost the look');
+    await labelled.saveBottle({ ...await read(), bottle: { ...edit, photo: picture('retaken') } });
+    assert(!(await read()).bottle.appearance, 'A new photo kept the old look');
     await labelled.deleteBottle(kept);
     assert(!await read(), 'A deleted bottle kept its labels');
+    await labelled.setAppearance(photographed, look);
+    assert(!await read(), 'A look brought a deleted bottle back');
   } finally { labelled.close(); indexedDB.deleteDatabase(`${name}-labels`); }
+  passed.push('The look stays with its photos');
   passed.push('Label pictures persist, edit and leave with their bottle, and old bottles work without them');
 
   const canvas = document.createElement('canvas');

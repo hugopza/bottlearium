@@ -48,7 +48,6 @@ export function PhotoImage({ photo, alt, className }: { photo: Photo; alt: strin
 }
 
 export function BottleArt({ view }: { view: BottleView }) {
-  if (view.bottle.photo) return <PhotoImage photo={view.bottle.photo} alt="" className="bottle-photo" />;
   return <BottleImage view={view} />;
 }
 
@@ -131,10 +130,9 @@ export function ConfirmAction({ label, question, onConfirm }: { label: string; q
   </>;
 }
 
-export function BottleLink({ view, showPhoto = true }: { view: BottleView; showPhoto?: boolean }) {
-  const art = showPhoto ? view : { ...view, bottle: { ...view.bottle, photo: undefined } };
+export function BottleLink({ view }: { view: BottleView }) {
   return <a className="bottle-link" href={`#/ampolla/${view.bottle.id}`}>
-    <span className="mini-bottle"><BottleArt view={art} /></span>
+    <span className="mini-bottle"><BottleArt view={view} /></span>
     <strong>{bottleName(view)}</strong>
     <Icon name="arrow" size={17} />
   </a>;

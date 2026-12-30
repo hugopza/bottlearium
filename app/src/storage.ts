@@ -1,6 +1,6 @@
 import { exampleBottles, exampleMemories, isExampleBottle } from './examples.ts';
 import { bottleIdentityKey, bottleMatch, projectMemory } from './model.ts';
-import type { Bottle, BottleView, Edition, GeometryFamily, Memory, MemoryEntry, Product, Publication, Sharing, Variant } from './model.ts';
+import type { Appearance, Bottle, BottleView, Edition, GeometryFamily, Memory, MemoryEntry, Product, Publication, Sharing, Variant } from './model.ts';
 
 const catalog = ['geometries', 'products', 'editions', 'variants', 'bottles'];
 const stores = [...catalog, 'memories', 'publications'];
@@ -17,6 +17,10 @@ function request<T>(operation: IDBRequest<T>): Promise<T> {
     operation.onerror = () => reject(operation.error);
   });
 }
+
+/** Whether the look of both is read from the same photos. */
+export const samePictures = (a: Pick<Bottle, 'photo' | 'labels'>, b: Pick<Bottle, 'photo' | 'labels'>) =>
+  a.photo?.id === b.photo?.id && a.labels?.front?.id === b.labels?.front?.id;
 
 function writeBottle(transaction: IDBTransaction, view: BottleView) {
   if (view.geometry) transaction.objectStore('geometries').put(view.geometry);
@@ -159,8 +163,21 @@ export class CollectionStore {
 
   saveBottle(view: BottleView) {
     return this.transact(catalog, 'readwrite', async (transaction) => {
-      if (matchingBottles(view, await readBottles(transaction)).exact) throw new DuplicateBottleError();
-      writeBottle(transaction, view);
+      const bottles = await readBottles(transaction);
+      if (matchingBottles(view, bottles).exact) throw new DuplicateBottleError();
+      // The look of these same photos may have arrived while the form was open.
+      const stored = bottles.find(({ bottle }) => bottle.id === view.bottle.id)?.bottle;
+      const appearance = view.bottle.appearance ?? (stored && samePictures(stored, view.bottle) ? stored?.appearance : undefined);
+      writeBottle(transaction, { ...view, bottle: { ...view.bottle, appearance } });
+    });
+  }
+
+  /** Adds the look read from the photos of `from`, unless the bottle is gone or has other photos by now. */
+  setAppearance(from: Bottle, appearance: Appearance) {
+    return this.transact(['bottles'], 'readwrite', async (transaction) => {
+      const store = transaction.objectStore('bottles');
+      const bottle: Bottle | undefined = await request(store.get(from.id));
+      if (bottle && samePictures(bottle, from)) store.put({ ...bottle, appearance });
     });
   }
 
@@ -192,7 +209,10 @@ export class CollectionStore {
         const { photo, labels } = view.bottle;
         const own = selected.bottle;
         const front = own.labels?.front ?? labels?.front, back = own.labels?.back ?? labels?.back;
-        transaction.objectStore('bottles').put({ ...own, photo: own.photo ?? photo, labels: front || back ? { front, back } : undefined });
+        const next = { ...own, photo: own.photo ?? photo, labels: front || back ? { front, back } : undefined };
+        // With other pictures the look has to be read again, unless the scan brings that of these same ones.
+        const appearance = samePictures(next, own) && own.appearance ? own.appearance : samePictures(next, view.bottle) ? view.bottle.appearance : undefined;
+        transaction.objectStore('bottles').put({ ...next, appearance });
       }
       memories.add({
         ...memory, bottleId: selected?.bottle.id ?? view.bottle.id,

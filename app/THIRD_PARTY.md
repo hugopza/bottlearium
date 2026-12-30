@@ -27,6 +27,17 @@ Views cut from these panoramas of Poly Haven, all CC0. The people, places and bo
 | `garden.webp` | https://polyhaven.com/a/lythwood_terrace |
 | `river.webp` | https://polyhaven.com/a/nkuhlu |
 
+# Third-party components of the bottle's look
+
+Finding the bottle in the photo also runs in the browser, on the same onnxruntime-web.
+
+| Component | Use | Licence | Source |
+| --- | --- | --- | --- |
+| U2-Net, small version (`u2netp`), by Xuebin Qin and others | Separates the bottle from the background | Apache-2.0 | https://github.com/xuebinqin/U-2-Net |
+| ONNX conversion of `u2netp` published by rembg (Daniel Gatis), release `v0.0.0` | The file that is downloaded, as `public/models/bottle.onnx` | MIT (rembg) | https://github.com/danielgatis/rembg |
+
+`npm run models` downloads it too and checks its SHA-256.
+
 # Third-party components of the 3D cellar
 
 | Component | Use | Licence | Source |

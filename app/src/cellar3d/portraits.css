@@ -1,3 +1,4 @@
 /* No weight, so any class of the page can set the height or the width. Same height for all: real sizes side by side. */
 :where(.bottle-image) { position: relative; display: inline-block; flex: none; height: 100%; vertical-align: bottom; }
 .bottle-image > * { position: absolute; bottom: 0; left: 0; width: 100%; display: block; max-width: none; }
+.bottle-image > .waiting { filter: grayscale(1) brightness(0) invert(.55); opacity: .16; }

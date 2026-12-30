@@ -147,7 +147,7 @@ export async function createCellar(container, options = {}) {
       read(src).then(blob => createImageBitmap(blob, { resizeWidth: 256, resizeHeight: 256, resizeQuality: 'high' })).then(image => {   // as large as its place on the shelf; the inspection reads the original
         if (dead || images.get(b.id) !== entry) return image.close()
         entry.image = image; painting ||= setTimeout(() => { painting = 0; if (!lost) paintLabels() }, 80); if (inspect?.b.id === b.id) openInspector(bottles.find(x => x.id === b.id), inspect.angle)
-      }).catch(() => {})                                              // unreadable image: the drawn label stays
+      }).catch(() => {})                                              // unreadable image: plain paper stays
     }
   }
   function paintLabels() {
@@ -170,7 +170,7 @@ export async function createCellar(container, options = {}) {
       return { id: src.id, src, l, f, sp, m, inv: m.clone().invert(), centre: new THREE.Vector3(0, f.h / 2, 0).applyMatrix4(m), shelf: z, box: new THREE.Box3(new THREE.Vector3(-f.r, 0, -f.r), new THREE.Vector3(f.r, f.h, f.r)) }
     })
     loadLabels(items)
-    const key = JSON.stringify(bottles.map(b => [b.id, b.src.name, b.src.vintage, b.src.origin, b.src.category, b.l.shape, b.l.f.label, b.l.f.span, !!pictureOf(b.src)]))
+    const key = JSON.stringify(bottles.map(b => [b.id, b.src.name, b.src.vintage, b.src.origin, b.src.category, b.src.example, b.l.shape, b.l.f.label, b.l.f.span, !!pictureOf(b.src)]))
     if (key !== labelKey || !label) { labelKey = key; paintLabels() }
     if (group) freeBottles(group); drop(shadows); shadows?.removeFromParent(); shadows = null
     scene.add(group = buildBottles(bottles, rackMats, label, 40))
@@ -267,31 +267,41 @@ export async function createCellar(container, options = {}) {
     if (y < L && Math.abs(x) > layout.halfWidth - layout.rack - .05 && h < 2.3) { choose(null); if (!from || Math.hypot(x - pose.x, y - pose.y) > 1.7 || Math.abs(y - pose.y) > .3 || Math.abs(h - pose.h) > .3) approach(Math.sign(x) * (layout.halfWidth - .3), y, Math.min(2, Math.max(.6, h))) }
     else choose(null)
   }
-  const pts = new Map(); let drag = null
+  const pts = new Map(); let drag = null, tapped = 0
   const listen = (el, k, f, o) => el.addEventListener(k, f, { signal, ...o })
-  listen(canvas, 'pointerdown', e => { pts.set(e.pointerId, 1); drag = pts.size === 1 ? { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: e.timeStamp, moved: false } : null; canvas.setPointerCapture(e.pointerId) })
+  listen(canvas, 'pointerdown', e => { pts.set(e.pointerId, [e.clientX, e.clientY]); drag = pts.size === 1 ? { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: e.timeStamp, moved: false } : null; canvas.setPointerCapture(e.pointerId) })
   listen(canvas, 'pointermove', e => {
+    if (inspect && pts.size === 2 && pts.has(e.pointerId)) {
+      const apart = () => { const [a, b] = pts.values(); return Math.max(20, Math.hypot(a[0] - b[0], a[1] - b[1])) }, was = apart(), old = pts.get(e.pointerId)
+      pts.set(e.pointerId, [e.clientX, e.clientY]); closer(inspect.zoom * apart() / was, inspect.at + (e.clientY - old[1]) / 2 * perPixel()); return
+    }
     if (!drag || e.pointerId !== drag.id) return
-    if (inspect) { drag.moved = true; rotate(inspect.angle + (e.clientX - drag.x) / canvas.clientWidth * Math.PI * 1.6); drag.x = e.clientX; return }
+    if (inspect) {
+      drag.moved ||= Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 6
+      if (inspect.zoom > 1) closer(inspect.zoom, inspect.at + (e.clientY - drag.y) * perPixel())
+      rotate(inspect.angle + (e.clientX - drag.x) / canvas.clientWidth / inspect.zoom * Math.PI * 1.6); drag.x = e.clientX; drag.y = e.clientY; return
+    }
     if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 9) return
     drag.moved = arrived = true; if (move) move.turn = false
     const k = camera.fov * Math.PI / 180 / canvas.clientHeight * 1.15
     pose.yaw = wrap(pose.yaw + (e.clientX - drag.x) * k); pose.pitch = clampPitch(pose.pitch + (e.clientY - drag.y) * k); drag.x = e.clientX; drag.y = e.clientY; invalidate()
   })
-  const up = e => { pts.delete(e.pointerId); if (drag?.id !== e.pointerId) return; const d = drag; drag = null; if (e.type === 'pointerup' && !d.moved && !inspect && e.timeStamp - d.t < 600) tap(e.clientX, e.clientY) }
+  const up = e => { pts.delete(e.pointerId); if (drag?.id !== e.pointerId) return; const d = drag; drag = null; if (e.type === 'pointerup' && inspect && !d.moved) { if (e.timeStamp - tapped < 350) { closer(inspect.zoom > 1 ? 1 : 3); tapped = 0 } else tapped = e.timeStamp } if (e.type === 'pointerup' && !d.moved && !inspect && e.timeStamp - d.t < 600) tap(e.clientX, e.clientY) }
   listen(canvas, 'pointerup', up); listen(canvas, 'pointercancel', up)
+  listen(canvas, 'wheel', e => { if (!inspect) return; e.preventDefault(); closer(inspect.zoom * Math.exp(-e.deltaY * .0015)) }, { passive: false })
   listen(canvas, 'touchmove', e => e.preventDefault(), { passive: false })   // otherwise Chrome swallows the tap after a fast swipe
 
   // ---- inspection: the same model under studio light
   const studio = new THREE.Scene(), eye = new THREE.PerspectiveCamera(20, 1, .1, 10); studio.background = new THREE.Color(options.background ?? '#f3eee5')
   let inspect = null
   function openInspector(b, angle = 0, original) {
-    freeInspector()
+    const { zoom = 1, at = (b.f.label[0] + b.f.label[1]) / 2 } = inspect?.b.id === b.id ? inspect : {}; freeInspector()
     if (!envs[1]) studioLight()
-    const c = document.createElement('canvas'); c.width = c.height = 1024; drawLabel(c.getContext('2d', { willReadFrequently: true }), b.src, 0, 0, 1024, original ?? pictureOf(b.src))
+    const c = document.createElement('canvas'), size = v => Math.min(2048, Math.max(1024, v ?? 0)); c.width = size(original?.width); c.height = size(original?.height)   // every detail of the photo
+    drawLabel(c.getContext('2d', { willReadFrequently: true }), b.src, 0, 0, c.width, original ?? pictureOf(b.src), c.height)
     const mat = labelMaterial(canvasTexture(c), 1, true), g = buildBottles([{ l: b.l, m: new THREE.Matrix4() }], studioMats, mat, 96)
     const sh = new THREE.Mesh(blobGeo, blobMat.clone()); sh.material.opacity = .38; sh.scale.set(b.f.r * 3.1, 1, b.f.r * 2.7); sh.position.y = -.0005
-    studio.add(sh, g); inspect = { b, g, sh, mat, h: b.f.h, angle }; invalidate()
+    studio.add(sh, g); inspect = { b, g, sh, mat, h: b.f.h, angle, zoom, at }; invalidate()
     const src = labelOf(b.src), mine = inspect
     if (src && !original) read(src).then(createImageBitmap).then(image => { if (!dead && !lost && inspect === mine) openInspector(b, inspect.angle, image); image.close() }).catch(() => {})
   }
@@ -301,6 +311,9 @@ export async function createCellar(container, options = {}) {
     const b = bottles.find(b => b.id === id); if (!b) return false
     if (selected !== id) focus(b); openInspector(b); on.view('inspect'); return true
   }
+  // Closer, to read the small print; `at` is the height looked at.
+  function closer(zoom, at = inspect.at) { inspect.zoom = Math.min(5, Math.max(1, zoom)); inspect.at = Math.min(inspect.h, Math.max(0, at)); invalidate() }
+  const perPixel = () => inspect.h / (.9 * canvas.clientHeight * inspect.zoom)
   function rotate(a) { if (!inspect) return; inspect.angle = a; invalidate(); options.onRotate?.(a) }
   keep({ dispose: freeInspector })
 
@@ -317,7 +330,8 @@ export async function createCellar(container, options = {}) {
     if (inspect) {
       const w = canvas.clientWidth, H = canvas.clientHeight, { top = 0, bottom = 0 } = options.inspectInsets?.() ?? {}, room = Math.max(80, H - top - bottom), h = inspect.h
       const d = Math.max(h * H / room, inspect.b.f.r * 2.6 * H / w) / (2 * Math.tan(eye.fov * Math.PI / 360)) / .9
-      eye.aspect = w / H; eye.position.set(0, h / 2 + d * .07, d); eye.lookAt(0, h / 2, 0)
+      const free = h / 2 * (1 - 1 / inspect.zoom), y = Math.min(h / 2 + free, Math.max(h / 2 - free, inspect.at))
+      eye.aspect = w / H; eye.zoom = inspect.zoom; eye.position.set(0, y + d * .07, d); eye.lookAt(0, y, 0)
       eye.setViewOffset(w, H, 0, H / 2 - (top + room / 2), w, H)
       inspect.g.rotation.y = inspect.angle; renderer.toneMappingExposure = 1; renderer.toneMapping = THREE.NeutralToneMapping; renderer.render(studio, eye); renderer.toneMapping = THREE.ACESFilmicToneMapping
     } else { sync(); renderer.toneMappingExposure = EXPOSURE; renderer.render(scene, camera) }

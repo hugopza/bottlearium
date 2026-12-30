@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { BottleView, Category, Memory, MemoryEntry, Photo, Publication, Sharing } from './model.ts';
 import { bottleName, categories, displayDate, localDate, projectMemory } from './model.ts';
@@ -7,6 +7,8 @@ import { BottleChoiceError, DuplicateBottleError, MissingEntryError, matchingBot
 import type { CollectionStore, EditTarget } from './storage.ts';
 import type { Collection } from './pages.tsx';
 import { Camera } from './Camera.tsx';
+import { BottleImage } from './BottleImage.tsx';
+import { holdLooks, useLook } from './looks.ts';
 import { cleanPhoto } from './photos.ts';
 import type { ScanKind, ScanPhotos } from './photos.ts';
 import { EditScanStrip, ScanStrip } from './ScanPhotos.tsx';
@@ -57,10 +59,14 @@ export function BottleForm({ existing, collection, store, refresh }: {
   const { bottle, product, edition, variant, geometry } = existing ?? {};
   const detail = `#/ampolla/${id}`;
   const form = useRef<HTMLFormElement>(null);
+  const look = useLook(photos, !camera, bottle);
+  /** What the drawing shows: not every letter that is typed. */
+  const [drawn, setDrawn] = useState(existing);
   const label = useLabelReading({
-    form, photos, active: !existing && !camera, bottles: collection?.bottles ?? [],
-    onFill: () => { setDraft(readBottle(new FormData(form.current!))); setChoice(undefined); },
+    form, photos, active: !existing && !camera, bottles: collection?.bottles ?? [], look,
+    onFill: () => { const view = readBottle(new FormData(form.current!)); setDraft(view); setDrawn(view); setChoice(undefined); },
   });
+  useEffect(() => camera ? holdLooks() : undefined, [camera]);
   const matches = draft && collection ? matchingBottles(draft, collection.bottles, label.similar) : undefined;
 
   function addPhoto(kind: ScanKind, photo?: Photo) {
@@ -103,7 +109,7 @@ export function BottleForm({ existing, collection, store, refresh }: {
         volume: field(data, 'volume') ? Number(field(data, 'volume')) : undefined,
         abv: field(data, 'abv') ? Number(field(data, 'abv')) : undefined,
       },
-      bottle: { id, variantId, addedAt: bottle?.addedAt ?? new Date().toISOString(), photo: photos.whole, favorite: bottle?.favorite,
+      bottle: { id, variantId, addedAt: bottle?.addedAt ?? new Date().toISOString(), photo: photos.whole, appearance: look, favorite: bottle?.favorite,
         labels: photos.front || photos.back ? { front: photos.front, back: photos.back } : undefined },
       geometry,
     };
@@ -155,6 +161,7 @@ export function BottleForm({ existing, collection, store, refresh }: {
         const changed = event.target as EventTarget;
         if (!(changed instanceof HTMLInputElement || changed instanceof HTMLSelectElement) || !changed.name) return;
         label.touch(changed.name);
+        if (changed.name === 'category') setDrawn(readBottle(new FormData(event.currentTarget)));
         if (collection && ['name', 'producer', 'edition', 'vintage', 'volume', 'category', 'abv'].includes(changed.name)) {
           setDraft(readBottle(new FormData(event.currentTarget)));
           setChoice(undefined);
@@ -173,6 +180,7 @@ export function BottleForm({ existing, collection, store, refresh }: {
             onChange={() => { setChoice(null); setError(''); }} /> Crea una ampolla nova</label>
         </fieldset>}
         <div className="scan-panel">
+          {(photos.front ?? photos.whole) && <div className="scan-drawing"><BottleImage view={preview()} /></div>}
           {existing ? <EditScanStrip photos={photos} disabled={busy || preparing} onCamera={setCamera} onRemove={(kind) => addPhoto(kind)}
             onFile={(kind, file) => void chooseFile(kind, file)} /> : <ScanStrip photos={photos} disabled={busy} onSelect={setCamera} />}
           {!existing && <p role="status">{label.message}</p>}
@@ -213,6 +221,13 @@ export function BottleForm({ existing, collection, store, refresh }: {
       </form>
     </section>}
   </>;
+
+  function preview(): BottleView {
+    const ids = { variantId: `${id}-variant`, editionId: `${id}-edition`, productId: `${id}-product` };
+    const view = drawn ?? { bottle: { id, variantId: ids.variantId, addedAt: '' }, product: { id: ids.productId, name: '' },
+      edition: { id: ids.editionId, productId: ids.productId }, variant: { id: ids.variantId, editionId: ids.editionId } };
+    return { ...view, bottle: { ...view.bottle, photo: photos.whole, labels: { front: photos.front }, appearance: look } };
+  }
 
   function suggestions(target: 'name' | 'producer', title: string) {
     const texts = label.suggestions(target);

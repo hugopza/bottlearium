@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { isExampleBottle } from './examples.ts';
-import type { BottleView } from './model.ts';
+import { suggestCategory } from './appearance/category.ts';
+import { holdLooks } from './looks.ts';
+import type { Appearance, BottleView } from './model.ts';
 import { scanTitles } from './photos.ts';
 import type { ScanPhotos } from './photos.ts';
 import { findOwned, readLabel } from './reader/index.ts';
@@ -21,8 +23,9 @@ const warnings: Record<NonNullable<Quality['reason']>, string> = {
 
 // Reads the labels in the background, first the front and then the back, and fills the fields of `form` that are empty
 // and that the user has not edited.
-export function useLabelReading({ form, photos, active, bottles, onFill }: {
-  form: RefObject<HTMLFormElement | null>; photos: ScanPhotos; active: boolean; bottles: BottleView[]; onFill: () => void;
+export function useLabelReading({ form, photos, active, bottles, look, onFill }: {
+  form: RefObject<HTMLFormElement | null>; photos: ScanPhotos; active: boolean; bottles: BottleView[];
+  /** How the bottle looks, once it is known: it helps to tell the category. */ look?: Appearance; onFill: () => void;
 }) {
   const [message, setMessage] = useState('');
   const [review, setReview] = useState<ReadonlySet<string>>(new Set<string>());
@@ -42,8 +45,10 @@ export function useLabelReading({ form, photos, active, bottles, onFill }: {
 
   // Leaves in the form what both labels say now, and never what the user typed.
   function fill(owned: BottleView[]) {
-    const front = readingOf('front');
-    const fields: Record<string, { value: unknown; review: boolean }> = mergeFields(front?.fields, readingOf('back')?.fields);
+    const front = readingOf('front'), back = readingOf('back');
+    const written = mergeFields(front?.fields, back?.fields);
+    const category = written.category ?? suggestCategory({ fields: written, lines: [...front?.lines ?? [], ...back?.lines ?? []] }, look);
+    const fields: Record<string, { value: unknown; review: boolean }> = category ? { ...written, category } : written;
     const marks = new Set<string>();
     let changed = false;
     for (const name of new Set([...filled.current.keys(), ...Object.keys(fields)])) {
@@ -68,7 +73,7 @@ export function useLabelReading({ form, photos, active, bottles, onFill }: {
 
   useEffect(() => {
     if (!active) return;
-    const abort = new AbortController();
+    const abort = new AbortController(), release = holdLooks();
     controller.current = abort;
     const owned = bottles.filter(({ bottle }) => !isExampleBottle(bottle.id));
     async function read() {
@@ -93,12 +98,16 @@ export function useLabelReading({ form, photos, active, bottles, onFill }: {
         return problem ? [`${scanTitles[side].full}: ${problem}`] : [];
       }).join(' '));
     }
-    void read();
-    return () => abort.abort();
+    void read().finally(release);
+    return () => { abort.abort(); release(); };
   }, [active, photos.front?.id, photos.back?.id]);
 
+  useEffect(() => {
+    if (active && look) fill(bottles.filter(({ bottle }) => !isExampleBottle(bottle.id)));
+  }, [look]);
+
   function cancel() {
-    controller.current?.abort();
+    controller.current?.abort(); // Also lets the looks go on, once the reader has stopped.
     setMessage((value) => Object.values(reading).includes(value) ? '' : value);
   }
 

@@ -1,4 +1,4 @@
-// Downloads the label reader models into public/models/ (not in Git). Revisions and checksums are pinned.
+// Downloads the models of the label reader and of the bottle finder into public/models/ (not in Git). Revisions and checksums are pinned.
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import yaml from 'js-yaml';
@@ -33,6 +33,8 @@ await ensure('det.onnx', 'a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75
   () => download(`${detector}inference.onnx`, 'a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d'));
 await ensure('rec.onnx', '7888113072263cb471b93f66dd5e2ad70548dc526fa1ace760d0d973dd121498',
   () => download(`${recognizer}inference.onnx`, '7888113072263cb471b93f66dd5e2ad70548dc526fa1ace760d0d973dd121498'));
+const bottle = '309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8';
+await ensure('bottle.onnx', bottle, () => download('https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx', bottle));
 // The character list is derived from the recognizer's configuration.
 await ensure('dict.json', '705592cc40b955ac82cdfdb049ec75f0a9041824d524eeb946a913a34d285409', async () => {
   const config = yaml.load(String(await download(`${recognizer}inference.yml`,

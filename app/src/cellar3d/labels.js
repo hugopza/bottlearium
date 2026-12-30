@@ -21,15 +21,16 @@ function leaf(c, x, y) { c.beginPath(); c.ellipse(x, y - 4, 3, 5.5, .5, 0, 7); c
 function tree(c, x, y, r) { p(c, x, y, x, y - r); for (let i = 0; i < 26; i++) { const a = i * 2.4, q = r * .62 * Math.sqrt(i / 26); dot(c, x + Math.cos(a) * q, y - r * 1.25 + Math.sin(a) * q * .8, r * .1) } }
 
 // Drawn in millimetres, so nothing is stretched once it wraps the bottle.
-export function drawLabel(c, b, x, y, S, image) {
+export function drawLabel(c, b, x, y, S, image, T = S) {
   const l = look(b), f = l.f, w = f.square > 2 ? 72 : f.span * f.r * 1000, h = (f.label[1] - f.label[0]) * 1000
-  c.save(); c.translate(x, y); c.scale(S / w, S / h); c.beginPath(); c.rect(0, 0, w, h); c.clip()
+  c.save(); c.translate(x, y); c.scale(S / w, T / h); c.beginPath(); c.rect(0, 0, w, h); c.clip()
   if (image) {
     c.drawImage(image, 0, 0, w, h); c.restore(); return
   }
   c.fillStyle = l.paper; c.fillRect(0, 0, w, h)
   c.globalAlpha = .05; c.fillStyle = l.ink                              // paper fibre
   for (let i = 0, n = S / 1.2; i < n; i++) c.fillRect((i * 37.7) % w, (i * 53.3 + (i * i) % 7) % h, 1.6, .18)
+  if (!b.example) { c.restore(); return }                               // a real bottle never gets an invented label
   c.globalAlpha = 1; c.strokeStyle = c.fillStyle = l.ink; c.lineWidth = .3; c.strokeRect(2.5, 2.5, w - 5, h - 5)
   const k = w * .62 / 100, serif = 'Georgia, "Times New Roman", serif'
   c.save(); c.translate(w * .19, h * .10); c.scale(k, k); c.lineWidth = 1; c.lineJoin = c.lineCap = 'round'; ART[l.art](c); c.restore()
