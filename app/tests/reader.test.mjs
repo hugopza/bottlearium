@@ -1,7 +1,8 @@
 // Label reader rules, on invented labels.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { extractFields } from '../src/reader/fields.ts';
+import { extractFields, extractLabel } from '../src/reader/fields.ts';
+import { chooseText } from '../src/reader/text.ts';
 import { findOwned } from '../src/reader/match.ts';
 import { mergeFields } from '../src/reader/merge.ts';
 import { nextScan, visiblePart } from '../src/photos.ts';
@@ -35,7 +36,29 @@ test('maker word, wherever it is and however big',() => {
 });
 test('cuvee words mark the name even when the maker is printed bigger',() => {
   const v=values([line('Anna Rovira',70,200),line('Vieilles Vignes',30,320)]);
-  assert.deepEqual([v.name,v.producer],['Vieilles Vignes',undefined]);
+  assert.deepEqual([v.name,v.producer],['Vieilles Vignes','Anna Rovira']);
+});
+test('secondary cuvée suggests the prominent maker for review and offers clean label texts',() => {
+  const { fields,texts }=extractLabel([line('Marca Exemple',48,50),line('Selecció',25,140),line('Vinyes Velles',27,172),
+    line('2024',24,220),line('D.O.EMPORDÀ - SPAIN',23,265),line('75 cl 14% vol',22,320),line('Lletra petita',8,380),
+    line('5,5% vol',22,440),line('Contingut 1 L',22,490)]);
+  assert.deepEqual([fields.name.value,fields.producer.value,fields.producer.review],['Selecció Vinyes Velles','Marca Exemple',true]);
+  assert.deepEqual(texts,['Marca Exemple','Selecció Vinyes Velles','Selecció','Vinyes Velles']);
+});
+test('countries and appellations cannot become the producer',() => {
+  for(const place of ['Portugal','Empordà','D.O.EMPORDÀ','D.O. Vall Clara','SPAIN']) {
+    assert.equal(values([line(place,48,50),line('Selecció Blava',28,150)]).producer,undefined);
+  }
+});
+test('suggestions are distinct, ranked and limited to six',() => {
+  const lines=['- Mirall.','MIRALL','Balcona','Fontana','Pedrera','Estrella','Lluna','Serena'].map((text,i) => line(text,50-i,i*120));
+  assert.deepEqual(extractLabel(lines).texts,['Mirall','Balcona','Fontana','Pedrera','Estrella','Lluna']);
+});
+test('choosing the maker as the name swaps the two, other choices affect one field',() => {
+  const pick=(target,text) => chooseText(target,text,'Selecció Vinyes Velles','Marca Exemple');
+  assert.deepEqual(pick('name','MARCA EXEMPLE'),{ name:'Marca Exemple',producer:'Selecció Vinyes Velles' });
+  assert.deepEqual(pick('name','Selecció'),{ name:'Selecció' });
+  assert.deepEqual(pick('producer','Vinyes Velles'),{ producer:'Vinyes Velles' });
 });
 test('text repeated on the capsule is the maker of a wine and the brand of a spirit',() => {
   const wine=values([line('Puig Alt',20,40),line('Puig Alt',55,500),line('La Solana',45,650)]);

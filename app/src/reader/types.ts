@@ -7,6 +7,6 @@ export type Fields = {
   volume?: Field<number>; abv?: Field<number>; category?: Field<Category>;
 };
 export type Quality = { ok: boolean; reason?: 'dark' | 'blurry' | 'no-text' | 'far'; light: number; sharpness: number; textWidth: number };
-export type Reading = { fields: Fields; lines: Line[]; quality: Quality };
+export type Reading = { fields: Fields; texts: string[]; lines: Line[]; quality: Quality };
 export type Known = { knownProducers: string[]; knownNames: string[] };
 export type ReadErrorCode = 'aborted' | 'timeout' | 'model' | 'image' | 'failed';

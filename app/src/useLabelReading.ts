@@ -7,6 +7,7 @@ import type { ScanPhotos } from './photos.ts';
 import { findOwned, readLabel } from './reader/index.ts';
 import type { Quality, Reading } from './reader/index.ts';
 import { mergeFields } from './reader/merge.ts';
+import { chooseText, plain } from './reader/text.ts';
 
 const sides = ['front', 'back'] as const;
 const reading = { front: 'Llegint l’etiqueta de davant…', back: 'Llegint l’etiqueta de darrere…' };
@@ -26,6 +27,7 @@ export function useLabelReading({ form, photos, active, bottles, onFill }: {
   const [message, setMessage] = useState('');
   const [review, setReview] = useState<ReadonlySet<string>>(new Set<string>());
   const [similar, setSimilar] = useState<string[]>([]);
+  const [texts, setTexts] = useState<string[]>([]);
   const touched = useRef(new Set<string>());
   const filled = useRef(new Map<string, string>());
   /** By photo, so taking one again does not read the other. null: it could not be read. */
@@ -59,6 +61,7 @@ export function useLabelReading({ form, photos, active, bottles, onFill }: {
       if (details && input.value) details.open = true;
     }
     setReview(marks);
+    setTexts(front?.texts ?? []);
     setSimilar(front ? findOwned(front, owned).map(({ bottle }) => bottle.id) : []);
     if (changed) onFill();
   }
@@ -104,5 +107,24 @@ export function useLabelReading({ form, photos, active, bottles, onFill }: {
     setReview((marks) => marks.has(name) ? new Set([...marks].filter((mark) => mark !== name)) : marks);
   }
 
-  return { message: active ? message : '', review, similar, cancel, touch };
+  function suggestions(target: 'name' | 'producer') {
+    if (!review.has(target)) return [];
+    const current = plain(control(target)?.value ?? '');
+    return texts.filter(text => plain(text) !== current);
+  }
+
+  function choose(target: 'name' | 'producer', text: string, keyboard: boolean) {
+    const changes = chooseText(target, text, control('name')!.value, control('producer')!.value);
+    for (const [key, value] of Object.entries(changes)) {
+      const input = control(key)!;
+      input.value = value;
+      input.setCustomValidity('');
+      touch(key);
+    }
+    onFill();
+    // Focusing after a tap would open the phone's keyboard.
+    if (keyboard) control(target)?.focus();
+  }
+
+  return { message: active ? message : '', review, similar, cancel, touch, suggestions, choose };
 }

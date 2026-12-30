@@ -240,6 +240,10 @@ dialog.camera:focus-visible { outline: 0; }
 .editor-details > fieldset { margin-top: 12px; }
 .editor legend { font-weight: 650; font-size: .91rem; padding: 0; margin-bottom: 8px; }
 .review { color: #7a5310; font-size: .8rem; font-style: normal; font-weight: 650; }
+.label-options { display: flex; flex-wrap: wrap; column-gap: 6px; min-width: 0; margin-top: -10px; }
+.label-options button { min-width: 44px; min-height: 44px; max-width: 100%; padding: 0; border: 0; background: transparent; border-radius: 16px; }
+.label-options span { display: block; padding: 5px 10px; border: 1px solid var(--line); border-radius: 18px; background: var(--white); color: var(--green); font-size: .82rem; overflow-wrap: anywhere; }
+.label-options button:is(:hover, :focus-visible) span { border-color: var(--green); background: var(--soft); }
 .editor label:has(.review) :is(input, select):not(:focus) { background-color: #f5e8c9; }
 .form-bottle { display: flex; align-items: center; gap: 10px; background: var(--soft); padding: 5px 12px; border-radius: 8px; margin-bottom: 15px; }
 .photo-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 6px; }

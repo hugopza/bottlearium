@@ -1,7 +1,7 @@
 // PP-OCRv5 mobile detection + recognition directly on onnxruntime-web (WASM only, no OpenCV).
 import * as ort from 'onnxruntime-web/wasm';
 import wasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url';
-import { extractFields } from './fields.ts';
+import { extractLabel } from './fields.ts';
 import { assessQuality } from './quality.ts';
 import type { Known, Line, ReadErrorCode, Reading } from './types.ts';
 
@@ -129,7 +129,7 @@ async function read({ blob, modelsUrl, known }: { blob: Blob; modelsUrl: string;
   lines.sort((a, b) => a.y - b.y || a.x - b.x);
   await det.release();
   await rec.release();
-  return { fields: extractFields(lines, known), lines, quality: assessQuality(image, lines) };
+  return { ...extractLabel(lines, known), lines, quality: assessQuality(image, lines) };
 }
 
 onmessage = async ({ data }) => {
