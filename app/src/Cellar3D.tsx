@@ -55,7 +55,7 @@ export default function Cellar3D({ bottles, selectedBottleId, onSelect, onOpenBo
           onSlots: (slots) => { if (active) saveSlots(slots); },
           onSelect: (id) => { if (active) latest.current.onSelect(id); },
           onView: (next) => { if (active) setView(next); },
-          inspectInsets: () => ({ top: 12, bottom: (actions.current?.offsetHeight ?? 0) + 12 }),
+          inspectInsets: () => ({ top: 72, bottom: (actions.current?.offsetHeight ?? 0) + 24 }),
         });
         if (!active) { created.dispose(); return; }
         mounted = created;
@@ -83,8 +83,12 @@ export default function Cellar3D({ bottles, selectedBottleId, onSelect, onOpenBo
   return <div className="cellar-3d">
     <div ref={container} className="cellar-canvas" />
     {!cellar && <p role="status">Carregant la vista 3D…</p>}
-    {cellar && view !== 'aisle' && <button className="button secondary cellar-back" aria-label="Torna" onClick={() => cellar.back()}>
-      <Icon name="back" /></button>}
+    <div className="cellar-top">
+      {cellar && view !== 'aisle'
+        ? <button className="button secondary cellar-icon" aria-label="Torna" onClick={() => cellar.back()}><Icon name="back" /></button>
+        : <a className="button secondary cellar-icon" aria-label="Tanca" href="#/inici"><Icon name="close" /></a>}
+      <button className="button secondary" onClick={onShowList}>Llista</button>
+    </div>
     <div ref={actions} className="cellar-actions">{cellar && selected && <>
       <strong>{bottleName(selected)}</strong>
       <div className="actions">

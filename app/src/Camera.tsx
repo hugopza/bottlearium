@@ -130,8 +130,6 @@ export function Camera({ onPhoto, onClose }: {
     <button type="button" className="button secondary camera-close" onClick={close}>
       <Icon name="close" size={18} /> Tanca
     </button>
-    <button type="button" className="button primary camera-shutter" disabled={!ready} onClick={() => void takePhoto()}>
-      <Icon name="camera" size={18} /> Fes la foto
-    </button>
+    <button type="button" className="camera-shutter" aria-label="Fes la foto" disabled={!ready} onClick={() => void takePhoto()} />
   </dialog>;
 }

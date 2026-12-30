@@ -31,7 +31,7 @@ export function Cellar({ bottles, show3D, initialBottleId }: { bottles: BottleVi
         <a href="#/vinoteca" aria-current={show3D ? 'page' : undefined}>3D</a>
       </div>
     </div>
-    {show3D ? <Suspense fallback={<p role="status">Carregant la vista 3D…</p>}>
+    {show3D ? <Suspense fallback={<div className="cellar-3d"><p role="status">Carregant la vista 3D…</p></div>}>
       <Cellar3D bottles={bottles} selectedBottleId={selected} onSelect={setSelected}
         onOpenBottle={(id) => { location.hash = `#/ampolla/${id}`; }}
         onShowList={() => { location.hash = '#/vinoteca/llista'; }} />
