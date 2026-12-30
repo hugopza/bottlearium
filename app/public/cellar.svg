@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 384">
+<defs>
+<linearGradient id="room" x2="0" y2="1"><stop stop-color="#493227"/><stop offset=".62" stop-color="#936e4d"/><stop offset="1" stop-color="#69513f"/></linearGradient>
+<radialGradient id="arch"><stop stop-color="#bb9169"/><stop offset="1" stop-color="#67482f"/></radialGradient>
+<pattern id="brick" width="68" height="30" patternUnits="userSpaceOnUse"><path d="M0 14h68M0 29h68M19 0v14m27 0v15" stroke="#2d241d" stroke-opacity=".3" fill="none"/><path d="M0 16h68M0 1h68" stroke="#f3d09f" stroke-opacity=".14"/></pattern>
+<pattern id="rack" width="38" height="25" patternUnits="userSpaceOnUse"><path fill="#4a3324" d="M0 0h38v25H0z"/><path fill="#26271c" d="M4 13q0-5 5-5h12v2h8v5h-8v3H9q-5 0-5-5z"/><path fill="#c6a674" d="M11 8h6v10h-6z"/><path stroke="#b18654" stroke-width="2" d="M0 23h38"/></pattern>
+<filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".62" numOctaves="3" stitchTiles="stitch"/></filter>
+<path id="door" d="M203 304V185a117 117 0 0 1 234 0v119z"/>
+</defs>
+<path fill="url(#room)" d="M0 0h640v384H0z"/><path fill="url(#brick)" d="M0 0h640v384H0z"/>
+<path d="M86 305V190C86 58 194-45 320-45S554 54 554 190v115" fill="none" stroke="#be9264" stroke-width="10" opacity=".5"/>
+<path d="M149 304V186a171 171 0 0 1 342 0v118" fill="none" stroke="#56392a" stroke-width="9"/>
+<use href="#door" fill="url(#arch)" stroke="#d4aa7f" stroke-width="6"/><use href="#door" fill="url(#brick)"/>
+<path d="M243 304V190a77 77 0 0 1 154 0v114z" fill="#765238" stroke="#ae8458" stroke-width="5"/>
+<path d="M260 296V197a60 60 0 0 1 120 0v99z" fill="#56402d"/>
+<path d="M264 215h112v83H264z" fill="url(#rack)"/>
+<path d="M0 360 264 298h112l264 62v24H0z" fill="#8f7960"/>
+<path d="M289 298 181 384m130-86-27 86m53-86 34 86m-13-86 128 86m-421-24h510M132 343h377M189 326h270" fill="none" stroke="#534333" opacity=".65"/>
+<path d="M0 66 242 165v137L0 384zM640 66 398 165v137l242 82z" fill="url(#rack)" stroke="#845e40" stroke-width="7"/>
+<path d="m0 94 242 85M0 164l242 46M0 241l242-1M0 321l242-47m398-180-242 85m242-15-242 46m242 31-242-1m242 81-242-47" stroke="#d1a26d" stroke-width="4" opacity=".65"/>
+<path d="M38 81v287m61-262v243m51-221v203m45-185v170M602 81v287m-61-262v243m-51-221v203m-45-185v170" fill="none" stroke="#725038" stroke-width="7"/>
+<path d="M0 0h640v384H0z" filter="url(#grain)" opacity=".17" style="mix-blend-mode:multiply"/>
+</svg>
