@@ -4,6 +4,7 @@ import { isExampleBottle } from './examples.ts';
 import type { BottleView, Photo } from './model.ts';
 import { findOwned, readLabel } from './reader/index.ts';
 import type { Quality, Reading } from './reader/index.ts';
+import { chooseText, plain } from './reader/text.ts';
 
 const reading = 'Llegint l’etiqueta…';
 const unread = 'No s’ha pogut llegir l’etiqueta.';
@@ -21,6 +22,7 @@ export function useLabelReading({ form, photo, active, bottles, onFill }: {
   const [message, setMessage] = useState('');
   const [review, setReview] = useState<ReadonlySet<string>>(new Set<string>());
   const [similar, setSimilar] = useState<string[]>([]);
+  const [texts, setTexts] = useState<string[]>([]);
   const touched = useRef(new Set<string>());
   const filled = useRef(new Map<string, string>());
   const current = useRef<string>(undefined);
@@ -31,7 +33,7 @@ export function useLabelReading({ form, photo, active, bottles, onFill }: {
     return form.current?.elements.namedItem(name) as HTMLInputElement | HTMLSelectElement | null | undefined;
   }
 
-  function fill({ fields, lines }: Reading, owned: BottleView[]) {
+  function fill({ fields, lines, texts }: Reading, owned: BottleView[]) {
     const marks = new Set<string>();
     for (const [name, field] of Object.entries(fields)) {
       const input = control(name);
@@ -44,6 +46,7 @@ export function useLabelReading({ form, photo, active, bottles, onFill }: {
       if (details && input.value) details.open = true;
     }
     setReview(marks);
+    setTexts(texts);
     setSimilar(findOwned({ lines }, owned).map(({ bottle }) => bottle.id));
   }
 
@@ -93,5 +96,24 @@ export function useLabelReading({ form, photo, active, bottles, onFill }: {
     setReview((marks) => marks.has(name) ? new Set([...marks].filter((mark) => mark !== name)) : marks);
   }
 
-  return { message: active ? message : '', review, similar, cancel, touch };
+  function suggestions(target: 'name' | 'producer') {
+    if (!review.has(target)) return [];
+    const current = plain(control(target)?.value ?? '');
+    return texts.filter(text => plain(text) !== current);
+  }
+
+  function choose(target: 'name' | 'producer', text: string, keyboard: boolean) {
+    const changes = chooseText(target, text, control('name')!.value, control('producer')!.value);
+    for (const [key, value] of Object.entries(changes)) {
+      const input = control(key)!;
+      input.value = value;
+      input.setCustomValidity('');
+      touch(key);
+    }
+    onFill();
+    // Focusing after a tap would open the phone's keyboard.
+    if (keyboard) control(target)?.focus();
+  }
+
+  return { message: active ? message : '', review, similar, cancel, touch, suggestions, choose };
 }

@@ -1,6 +1,11 @@
 export const plain = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9%.,]+/g, ' ').trim();
 export const words = (value: string) => plain(value).replace(/[.,%]/g, ' ').split(' ').filter((word) => word.length > 1);
 
+export function chooseText(target: 'name' | 'producer', text: string, name: string, producer: string) {
+  if (target === 'producer') return { producer: text };
+  return producer && plain(text) === plain(producer) ? { name: producer, producer: name } : { name: text };
+}
+
 // Smallest edit distance of `word` against any stretch of `text`.
 export function distance(word: string, text: string) {
   let previous: number[] = Array(text.length + 1).fill(0);

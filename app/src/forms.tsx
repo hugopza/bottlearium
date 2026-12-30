@@ -151,7 +151,9 @@ export function BottleForm({ existing, collection, store, refresh }: {
         {!existing && <h2>Ampolla</h2>}
         <label><span>Nom{mark('name')}</span> <input required name="name" defaultValue={product?.name} maxLength={100}
           onChange={(event) => event.currentTarget.setCustomValidity('')} /></label>
+        {suggestions('name', 'Nom')}
         <label><span>Marca{mark('producer')}</span> <input name="producer" defaultValue={product?.producer} maxLength={100} /></label>
+        {suggestions('producer', 'Marca')}
         <details className="editor-details" open={existing ? true : undefined}>
           <summary>Més dades de l’ampolla</summary>
           <div className="fields">
@@ -180,6 +182,15 @@ export function BottleForm({ existing, collection, store, refresh }: {
       </form>
     </section>}
   </>;
+
+  function suggestions(target: 'name' | 'producer', title: string) {
+    const texts = label.suggestions(target);
+    if (!texts.length) return null;
+    return <div className="label-options" role="group" aria-label={title}>
+      {texts.map(text => <button key={text} type="button" aria-label={`${title} · ${text}`}
+        onClick={(event) => label.choose(target, text, event.detail === 0)}><span>{text}</span></button>)}
+    </div>;
+  }
 
   function mark(name: string) {
     return label.review.has(name) && <em className="review"> Revisa-ho</em>;

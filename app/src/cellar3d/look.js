@@ -4,7 +4,7 @@ import { SHAPES, fitted } from './shapes.js'
 const WINE = { rack: 'wine', clear: false }, SPIRIT = { rack: 'spirit', clear: true }
 const KIND = {
   red:       { ...WINE, shape: 'bordeaux', glass: [.11, .17, .06], soak: [70, 200, 180], caps: ['#1f4a37', '#74191f', '#7b2427', '#222126', '#8c2a24', '#33272b'] },
-  white:     { ...WINE, shape: 'burgundy', glass: [.57, .63, .31], soak: [1.5, 3, 17], caps: ['#c7a552', '#31506a', '#8f9a6a', '#d8d2c0'] },
+  white:     { ...WINE, shape: 'burgundy', glass: [.60, .61, .28], soak: [1.5, 3, 17], caps: ['#c7a552', '#31506a', '#8f9a6a', '#d8d2c0'] },
   sparkling: { ...WINE, shape: 'sparkling', glass: [.105, .18, .075], soak: [1.5, 4, 18], caps: ['#b9975a', '#8c2f3a', '#2b2b30', '#c9c3b4'] },
   whisky:    { ...SPIRIT, shape: 'square', soak: [5.5, 19, 50], caps: ['#1b1714', '#3a2415', '#5a4630'], liquid: '#b0651c' },
   rum:       { ...SPIRIT, shape: 'round', soak: [10, 25, 62], caps: ['#4a2a15', '#1b1714'], liquid: '#7a3310' },
@@ -30,7 +30,7 @@ export function look(b) {
   if (isColor(real.glass)) {
     const c = linear(real.glass).map(v => Math.min(.97, Math.max(.0015, v))), [r, g, u] = c, most = Math.max(...c), light = .2126 * r + .7152 * g + .0722 * u
     // Amber, pink or colourless: clear glass around the drink. Anything else is coloured glass.
-    if (b.category !== 'beer' && (r > 2.5 * g && light > .012 || Math.min(...c) > .6 * most && light > .2)) { l.clear = true; l.soak = c.map(v => -Math.log(Math.min(.97, 1.25 * v * (v / most) ** .6)) / (2.4 * f.r)); l.liquid = real.glass; l.rich = 1.6 }   // photos grey the colour a little
+    if (b.category !== 'beer' && (r > 2.5 * g && light > .012 || Math.min(...c) > .6 * most && light > .2)) { l.clear = true; l.soak = c.map(v => -Math.log(Math.min(.97, 1.25 * v * (v / most) ** .4)) / (2.4 * f.r)); l.liquid = real.glass; l.rich = 1.3 }   // photos grey the colour a little
     else { l.clear = false; l.glass = c; l.soak = light > .03 ? [1.5, 3, 14] : k.clear ? [70, 200, 180] : k.soak }
   }
   if (isColor(real.capsule)) { l.cap = real.capsule; const c = linear(real.capsule), most = Math.max(...c), warm = c[0] >= c[1] && c[1] > c[2] * 1.25 && c[1] > c[0] * .42; l.metal = most > .06 && (Math.min(...c) > .62 * most || warm) ? .9 : .3 }   // tin and gold shine, the rest is satin

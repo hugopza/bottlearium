@@ -30,7 +30,7 @@ test('a duplicated or broken stored slot is repaired without losing a bottle', (
   assert.equal(uniq(it, s), 4); assert.deepEqual(s.b1, { bay: 0, i: 3 })
 })
 test('bottle parts are finite and face outwards', () => {
-  for (const k in SHAPES) for (const category of ['gin', 'red']) for (const g of Object.values(parts(look({ name: k, shape: k, category })))) {
+  for (const k in SHAPES) for (const category of ['gin', 'red']) for (const g of Object.values(parts(look({ name: 'a', shape: k, category })))) {
     const p = g.attributes.position, n = g.attributes.normal; let out = 0
     for (let i = 0; i < p.count; i++) { assert.ok(Number.isFinite(p.getX(i) + p.getY(i) + n.getX(i))); if (p.getX(i) * n.getX(i) + p.getZ(i) * n.getZ(i) < -1e-6) out++ }
     assert.ok(out < p.count * .05, k + ' inverted normals ' + out)

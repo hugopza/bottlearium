@@ -26,7 +26,8 @@ const COMMON='dolc dulce negre tinto blanc blanco white rouge rosat rosado reser
 // Words that mark a cuvée: when two blocks compete, the one with them is the wine's name, the other its maker.
 const CUVEE=/\b(seleccio|seleccion|selection|selezione|vinyes velles|vinas viejas|vieilles vignes|old vines|cuvee|reserva|reserve|riserva|finca|vinya|vina|collection)\b/;
 // A line naming a country is where it is made, not who makes it.
-const COUNTRY=/\b(sweden|finland|russia|france|italia|italy|spain|espana|germany|poland|scotland|ireland|portugal|mexico)\b/;
+const COUNTRY=/\b(sweden|finland|russia|france|franca|francia|italia|italy|spain|espana|espanya|germany|poland|scotland|ireland|portugal|mexico|argentina|chile|australia|new zealand|south africa|usa|united states|canada|japan)\b/;
+const APPELLATION=/\b(?:d\s*\.\s*o\.|a\.o\.|i\.g\.|(?:do|docg?|dop|aoc|aop|igp|igt|denominacion?|denomination|appellation)\b)/;
 const PHRASES=['vidolc','vinegre','vinblanc','vinrosat','vinotinto','vinoblanco','vinrouge'];
 const CONNECTORS=/^(de|del|dels|d|la|el|les|du|des|di|of|y|i|&)$/;
 const SPIRITS=['whisky','rum','gin','vodka','tequila','brandy'];
@@ -52,8 +53,12 @@ function stored(value: string,known: string[]) {
   });
 }
 
-export function extractFields(lines: Line[],{ now=new Date().getFullYear(),knownProducers=[],knownNames=[] }:
-  { now?: number; knownProducers?: string[]; knownNames?: string[]; }={}): Fields {
+type Options={ now?: number; knownProducers?: string[]; knownNames?: string[]; };
+export function extractFields(lines: Line[],options?: Options): Fields {
+  return extractLabel(lines,options).fields;
+}
+
+export function extractLabel(lines: Line[],{ now=new Date().getFullYear(),knownProducers=[],knownNames=[] }: Options={}) {
   const all=lines.map(l => ({ ...l,p: plain(l.text) })).filter(l => l.score>=.6&&l.p);
   const near=(a: Line,b: Line) => Math.abs(a.y-b.y)<2.2*Math.max(a.height,b.height)&&Math.abs(a.x-b.x)<Math.max(a.width,b.width);
 
@@ -97,18 +102,21 @@ export function extractFields(lines: Line[],{ now=new Date().getFullYear(),known
     return !rest||GENERIC.test(rest)||rest.split(' ').every(w => GENERIC.test(w)||(w.length>=4&&COMMON.some(g => distance(w,g)<=(w.length>=7? 2:1)&&Math.abs(g.length-w.length)<=2)))
       ||PHRASES.some(g => Math.abs(g.length-joined.length)<=1&&distance(g,joined)<=2)||originWords.some(o => o.length>=7&&Math.abs(o.length-rest.length)<=2&&distance(o,rest)<=2);
   };
-  const readable=lines.map(l => ({ ...l,p: plain(l.text) })).filter(l => l.score>=.55&&l.p.replace(/[^a-z]/g,'').length>=3&&!/\d{2}/.test(l.p)&&!FOUNDED.test(l.p));
+  const readable=lines.map(l => ({ ...l,p: plain(l.text) })).filter(l => l.score>=.55&&l.p.replace(/[^a-z]/g,'').length>=3&&!/\d{2}|%|\d *(?:ml|cl|l)\b/.test(l.p)&&!FOUNDED.test(l.p));
   const stacked=(a: Line,b: Line) => Math.abs(a.y-b.y)<1.6*Math.max(a.height,b.height)&&Math.abs(a.x-b.x)<Math.max(a.width,b.width)/2;
   const alike=(a: Plain,b: Plain) => Math.abs(a.p.length-b.p.length)<=3&&distance(a.p,b.p)<=2;
   const elsewhere=(a: Plain) => readable.filter(b => b!==a&&Math.abs(b.y-a.y)>2*a.height&&(alike(a,b)||(a.p.length>=4&&b.p.length>a.p.length&&b.p.length<=a.p.length+3&&b.p.includes(a.p))));
   // A sentence is small print or a slogan, rarely a name.
   const weight=(l: Plain) => l.height*l.score*(l.p.split(' ').length>=4? .5:1)*(elsewhere(l).length? 1.25:1);
 
-  let candidates=readable.filter(l => !describes(l.p)).sort((a,b) => weight(b)-weight(a));
+  const place=(p: string) => COUNTRY.test(p)||APPELLATION.test(p)||originWords.includes(p);
+  let candidates=readable.filter(l => !describes(l.p)&&!place(l.p)).sort((a,b) => weight(b)-weight(a));
   // Nothing but descriptions: the appellation itself is the best name there is.
   if(!candidates.length) candidates=readable.filter(l => originWords.some(o => l.p.includes(o))).sort((a,b) => weight(b)-weight(a));
 
   const blocks: Block[]=[],used=new Set<Plain>();
+  // Keep distinct lines even when fuzzy matching treats them as repeated readings.
+  const options=candidates.map(l => ({ texts: [tidy(l.text)],weight: l.height*l.score,height: l.height,score: l.score }));
   for(const seed of candidates) {
     if(used.has(seed)||candidates.some(o => used.has(o)&&alike(o,seed))) continue;
     const block=[seed];
@@ -122,17 +130,24 @@ export function extractFields(lines: Line[],{ now=new Date().getFullYear(),known
     const joints=lines.map(l => ({ ...l,p: plain(l.text) })).filter(l => l.score>=.8&&CONNECTORS.test(l.p)&&l.y>Math.min(...ys)&&l.y<Math.max(...ys)&&Math.abs(l.x-seed.x)<seed.width/2);
     // Of several readings of the same words, keep the surest.
     const best=(l: Plain) => [l,...elsewhere(l)].sort((a,b) => Math.round((b.score-a.score)*20)||b.p.length-a.p.length)[0];
-    const text=[...block,...joints].sort((a,b) => Math.abs(a.y-b.y)<a.height/2? a.x-b.x:a.y-b.y).map(l => tidy(joints.includes(l)? l.text:best(l).text)).join(' ');
+    const ordered=[...block,...joints].sort((a,b) => Math.abs(a.y-b.y)<a.height/2? a.x-b.x:a.y-b.y);
+    const text=ordered.map(l => tidy(joints.includes(l)? l.text:best(l).text)).join(' ');
     const joinedText=block.length>1? tidy(text):text;
+    if(block.length>1) {
+      const parts=ordered.filter(l => !joints.includes(l)).map(l => tidy(l.text));
+      options.unshift({ texts: [joinedText,...parts],weight: Math.max(...block.map(l => l.height*l.score)),
+        height: Math.min(...block.map(l => l.height)),score: Math.min(...block.map(l => l.score)) });
+    }
     blocks.push({ text: joinedText,p: plain(joinedText),score: Math.min(...block.map(l => l.score)),height: Math.max(...block.map(l => l.height)),weight: Math.max(...block.map(weight)),twice: block.some(l => elsewhere(l).length) });
   }
   blocks.sort((a,b) => b.weight-a.weight);
 
   const spirit=category&&SPIRITS.includes(category.value);
-  const plausible=(b: Block,top: Block) => b.score>=.75&&!COUNTRY.test(b.p)&&b.height>=top.height*.3&&b.p.length>=4&&b.p.split(' ').length<=5;
-  // A maker is only proposed with evidence: a cellar word, a producer the user already has, or text printed twice.
+  const plausible=(b: Block,top: Block) => b.score>=.75&&!place(b.p)&&b.height>=top.height*.3&&b.p.length>=4&&b.p.split(' ').length<=5;
+  // Explicit maker evidence takes precedence over repetition and cuvée clues.
   const sure=(b: Block) => PRODUCER.test(b.p)||stored(b.text,knownProducers);
-  let producerBlock=blocks.find(sure);
+  let producerBlock=blocks.find(b => !place(b.p)&&sure(b));
+  let inferred=false;
   let nameBlock=blocks.find(b => b!==producerBlock);
   if(!producerBlock&&nameBlock) {
     const top=nameBlock;
@@ -140,9 +155,11 @@ export function extractFields(lines: Line[],{ now=new Date().getFullYear(),known
     let second=others.find(b => b.twice)??others[0];
     if(second) {
       // Which is which: a cuvée word marks the name; for a wine, the repeated text marks the maker.
-      const swap=!stored(top.text,knownNames)&&((CUVEE.test(second.p)&&!CUVEE.test(top.p))||(!spirit&&top.twice&&!second.twice&&second.height>=top.height*.5));
+      const cuvee=CUVEE.test(second.p)&&!CUVEE.test(top.p);
+      const swap=!stored(top.text,knownNames)&&(cuvee||(!spirit&&top.twice&&!second.twice&&second.height>=top.height*.5));
+      inferred=swap&&cuvee&&!place(top.p);
       if(swap) [nameBlock,second]=[second,top];
-      if(second.twice) producerBlock=second;
+      if((second.twice||inferred)&&!place(second.p)) producerBlock=second;
     }
   }
   // A lone block is the name, even if it looked like a maker.
@@ -155,6 +172,15 @@ export function extractFields(lines: Line[],{ now=new Date().getFullYear(),known
   };
   const name=proposal(nameBlock,knownNames),producer=proposal(producerBlock,knownProducers);
 
+  if(inferred&&producer) producer.review=true;
   const fields={ name,producer,vintage: only(years),origin,volume: only(volumes),abv: only(abvs),category };
-  return Object.fromEntries(Object.entries(fields).filter(([,v]) => v)) as Fields;
+  const texts: string[]=[];
+  const minHeight=Math.max(0,...readable.map(l => l.height))*.3;
+  for(const option of options.sort((a,b) => b.weight-a.weight)) {
+    if(option.height<minHeight||option.score<.75) continue;
+    for(const text of option.texts) {
+      if(texts.length<6&&text.length<=100&&!place(plain(text))&&!texts.some(t => compact(t)===compact(text))) texts.push(text);
+    }
+  }
+  return { fields: Object.fromEntries(Object.entries(fields).filter(([,v]) => v)) as Fields,texts };
 }
