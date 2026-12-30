@@ -128,6 +128,7 @@ export function Camera({ onPhoto, onClose }: {
   }}>
     <video ref={video} autoPlay playsInline muted onPlaying={(event) => setReady(Boolean(event.currentTarget.srcObject))} />
     <button type="button" className="glass-button camera-close" aria-label="Tanca" onClick={close}><Icon name="close" size={18} /></button>
+    <p className="camera-hint">Deixa l’ampolla sobre una taula, sense agafar-la</p>
     <button type="button" className="camera-shutter" aria-label="Fes la foto" disabled={!ready} onClick={() => void takePhoto()} />
   </dialog>;
 }
