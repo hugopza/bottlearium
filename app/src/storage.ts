@@ -156,6 +156,18 @@ export class CollectionStore {
     });
   }
 
+  /** Replaces the favourites, in the given order. */
+  setFavorites(bottleIds: string[]) {
+    return this.transact(['bottles'], 'readwrite', async (transaction) => {
+      const store = transaction.objectStore('bottles');
+      for (const { favorite: previous, ...bottle } of await all<Bottle>(transaction, 'bottles')) {
+        const position = bottleIds.indexOf(bottle.id);
+        const favorite = position < 0 ? undefined : position;
+        if (favorite !== previous) store.put({ ...bottle, favorite });
+      }
+    });
+  }
+
   async saveScan(view: BottleView, memory: Memory, sharing: Sharing | null, choice?: string | null, similar?: string[]) {
     const token = memory.id;
     await this.transact([...catalog, 'memories'], 'readwrite', async (transaction) => {

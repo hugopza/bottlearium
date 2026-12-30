@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { parts, fillLevel } from './bottle.js'
+import { parts } from './bottle.js'
 
 // Glass and drink without a transmission pass: each pixel follows one ray through the bottle (analytic
 // chord of a cylinder or a slab), absorbs light along it and reads what is behind from the panorama.
@@ -15,41 +15,52 @@ const FRAG = `varying vec3 vP, vN, vD; varying mat3 vLW; varying vec4 vSoak; var
     vec3 T = exp( - vSoak.rgb * ( t * wetness + .004 ) );
     return T * textureLod( envMap, envMapRotation * ( vLW * o ), lod ).rgb * envMapIntensity;
   }`
+// Light from the surroundings. Portraits use plain mipmaps, blocky when rough, so they average a spiral of samples instead.
+const soft = wide => THREE.ShaderChunk.envmap_physical_pars_fragment.replace('#ifdef USE_ENVMAP', `#ifdef USE_ENVMAP
+  vec4 soft( vec3 d, float lod ) {
+    ${wide ? `d = normalize( d ); vec3 t = normalize( cross( d, abs( d.y ) < .9 ? vec3( 0., 1., 0. ) : vec3( 1., 0., 0. ) ) ), b = cross( d, t ); vec4 sum = vec4( 0. ); float k = lod / ENVMAP_MAX_LOD;
+    for ( int i = 0; i < 64; i ++ ) { float a = float( i ) * 2.39996, r = sqrt( ( float( i ) + .5 ) / 64. ) * k * k * 1.3; sum += textureLod( envMap, d + ( t * cos( a ) + b * sin( a ) ) * r, lod * .8 ); }
+    return sum / 64.;` : 'return textureLod( envMap, d, lod );'}
+  }`).replaceAll('vec4 envMapColor = textureLod( envMap,', 'vec4 envMapColor = soft(')
 const NV = 'float nv = saturate( dot( normal, geometryViewDir ) );'
 const LUM = 'vec3( .2126, .7152, .0722 )'
 
-function patch(m, name, reps) {
+function patch(m, name, reps, cutout) {
   m.onBeforeCompile = s => {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + VERT).replace('#include <project_vertex>', VMAIN)
-    s.fragmentShader = s.fragmentShader.replace('#include <envmap_physical_pars_fragment>', '#include <envmap_physical_pars_fragment>\n' + FRAG)
+    s.fragmentShader = s.fragmentShader.replace('#include <envmap_physical_pars_fragment>', soft(cutout) + '\n' + FRAG)
     for (const [a, b] of reps) s.fragmentShader = s.fragmentShader.replace(a, b)
   }
   m.customProgramCacheKey = () => name
   return m
 }
-export function bottleMaterials(studio) {
-  const side = studio ? 's' : 'r', std = o => new THREE.MeshStandardMaterial(o)
+// cutout: the bottle alone over a transparent page, so pale glass and drinks let some of the page through.
+export function bottleMaterials(studio, cutout = false) {
+  const side = (studio ? 's' : 'r') + (cutout ? 'c' : ''), see = a => cutout ? [['#include <opaque_fragment>', `diffuseColor.a = ${a};\n#include <opaque_fragment>`]] : [], std = o => new THREE.MeshStandardMaterial(o), glassy = (m, name, reps) => patch(m, name, reps, cutout)
   return {
-    dark: patch(std({ roughness: studio ? .05 : .2, envMapIntensity: studio ? 1 : 1.1 }), 'dark' + side, [['#include <lights_fragment_end>', `#include <lights_fragment_end>
+    dark: glassy(std({ transparent: cutout, roughness: studio ? .05 : .2, envMapIntensity: studio ? 1 : 1.1 }), 'dark' + side, [['#include <lights_fragment_end>', `#include <lights_fragment_end>
       ${NV} float wet = 1. - smoothstep( vForm.x - .001, vForm.x, vP.y );
       reflectedLight.indirectDiffuse *= .02;
-      totalEmissiveRadiance += pow( diffuseColor.rgb, vec3( 1. + .8 * pow( 1. - nv, 2. ) ) ) * behind( 2.5, wet );
-      totalEmissiveRadiance += diffuseColor.rgb * ( .05 + 1.3 * pow( 1. - nv, 2.2 ) ) * saturate( vSoak.y * .01 - .6 ) * wet * textureLod( envMap, envMapRotation * ( vLW * normalize( vN ) ), 5. ).rgb * envMapIntensity;   // green of the wall itself, thicker towards the edge
-      `]]),
-    clear: patch(std({ roughness: studio ? .03 : .08, transparent: true, depthWrite: false, side: THREE.DoubleSide, envMapIntensity: 1 }), 'clear' + side, [
+      float open = 1. - smoothstep( 20., 60., vSoak.y ), rise = clamp( vP.y / vForm.x, 0., 1. );   // open: pale drink, light crosses the bottle
+      vec3 wall = pow( diffuseColor.rgb, vec3( 1. + mix( .8 * pow( 1. - nv, 2. ), 1.1 * ( 1. / max( nv, .26 ) - 1. ), open ) ) );
+      totalEmissiveRadiance += wall * behind( mix( 2.5, 1.5, open ), wet ) * mix( 1., 1.12 - .3 * rise * wet, open );
+      totalEmissiveRadiance += ${studio ? 0 : 1}. * open * wall * soft( envMapRotation * ( vLW * normalize( vN ) ), 5. ).rgb * envMapIntensity;   // pale wine gathers the light of the room
+      totalEmissiveRadiance += diffuseColor.rgb * ( .05 + 1.3 * pow( 1. - nv, 2.2 ) ) * saturate( vSoak.y * .01 - .6 ) * wet * soft( envMapRotation * ( vLW * normalize( vN ) ), 5. ).rgb * envMapIntensity;   // green of the wall itself, thicker towards the edge
+      `], ...see( `1. - open * .5 * dot( wall, ${LUM} )` )]),
+    clear: glassy(std({ roughness: studio ? .03 : .08, transparent: true, depthWrite: false, side: THREE.DoubleSide, envMapIntensity: 1 }), 'clear' + side, [
       ['#include <lights_fragment_end>', `#include <lights_fragment_end>
       float nv = abs( dot( normal, geometryViewDir ) ), base = smoothstep( .0105, .0065, vP.y );
       reflectedLight.indirectDiffuse *= 0.; vec3 seen = behind( 1.5, 0. );
       totalEmissiveRadiance += seen * vec3( .80, .86, .82 ) * mix( 1., .55, pow( 1. - nv, 2. ) );`],
       ['#include <opaque_fragment>', `diffuseColor.a = saturate( .05 + .8 * pow( 1. - nv, 2.6 ) + .7 * base + dot( totalSpecular, ${LUM} ) );\n#include <opaque_fragment>`]]),
-    liquid: patch(std({ roughness: .06, envMapIntensity: 1 }), 'liquid' + side, [['#include <lights_fragment_end>', `#include <lights_fragment_end>
+    liquid: glassy(std({ transparent: cutout, roughness: .06, envMapIntensity: 1 }), 'liquid' + side, [['#include <lights_fragment_end>', `#include <lights_fragment_end>
       ${NV} float top = smoothstep( vForm.x - .0026, vForm.x - .0008, vP.y ), up = step( .9, vN.y );
       reflectedLight.indirectDiffuse *= 0.; reflectedLight.indirectSpecular *= .2 + .8 * up;
       vec3 deep = behind( 2.5, ${studio ? '1.' : '.4'} ); float q = vSoak.w, across = q > 0. ? abs( abs( vN.x ) > abs( vN.z ) ? vP.z : vP.x ) / q : 0.;
       float height = clamp( ( vP.y - .009 ) / ( vForm.x - .009 ), 0., 1. );             // light pools low and in the middle, corners go deep
       deep = pow( deep, vec3( 1. ) + vec3( .10, .32, .5 ) * ( pow( across, 4. ) * 1.6 + height * .9 ) ) * ( 1.12 - .30 * height - .30 * pow( across, 5. ) );
-      totalEmissiveRadiance += deep * mix( .5, 1., smoothstep( .0, .45, nv ) ) * mix( 1., .5, top * ( 1. - up ) ) * mix( 1., .8, smoothstep( .03, .009, vP.y ) );`]]),
-    cap: patch(std({ roughness: .44, metalness: studio ? .35 : .25, envMapIntensity: 1 }), 'cap', [['#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      totalEmissiveRadiance += deep * mix( .5, 1., smoothstep( .0, .45, nv ) ) * mix( 1., .5, top * ( 1. - up ) ) * mix( 1., .8, smoothstep( .03, .009, vP.y ) );`], ...see( '1. - .7 * exp( - max( vSoak.r, max( vSoak.g, vSoak.b ) ) * .07 )' )]),
+    cap: glassy(std({ roughness: .44, metalness: studio ? .35 : .25, envMapIntensity: 1 }), cutout ? 'capc' : 'cap', [['#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       if ( vForm.x > 0. ) { // tin capsule: two pressed rings, a side pleat and faint creases
         float y = vP.y - vForm.y, a = atan( vP.x, - vP.z ), g = 0.;
         for ( int i = 0; i < 2; i ++ ) { float u = ( y + .0205 + float( i ) * .0032 ) / .0006; g += u * exp( - u * u ) * .9; }
@@ -60,24 +71,25 @@ export function bottleMaterials(studio) {
       }`], ['#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\nroughnessFactor += .02 * sin( vP.y * 700. + 4. * sin( atan( vP.x, vP.z ) * 6. ) );`]]),
   }
 }
-export function labelMaterial(map, cols, studio) {
+export function labelMaterial(map, cols, studio, cutout = false) {
   const m = new THREE.MeshStandardMaterial({ map, roughness: .85, envMapIntensity: studio ? .95 : .8 })
   m.onBeforeCompile = s => {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float cell; uniform float cols;')
       .replace('#include <uv_vertex>', '#include <uv_vertex>\nfloat row = floor( ( cell + .5 ) / cols ); vMapUv = ( vec2( cell - row * cols, cols - 1. - row ) + mix( vec2( .004 ), vec2( .996 ), uv ) ) / cols;')
+    if (cutout) s.fragmentShader = s.fragmentShader.replace('#include <envmap_physical_pars_fragment>', soft(true))
     s.uniforms.cols = { value: cols }
   }
-  m.customProgramCacheKey = () => 'label'
+  m.customProgramCacheKey = () => cutout ? 'labelc' : 'label'
   return m
 }
 
 // list: [{ l: look, m: Matrix4 }] -> one draw per shape and part. Owns its geometries, not the materials.
 export function buildBottles(list, mats, label, segs) {
   const group = new THREE.Group(), kinds = new Map()
-  list.forEach((b, cell) => { const k = `${b.l.shape}:${b.l.clear}`; kinds.has(k) || kinds.set(k, []); kinds.get(k).push({ ...b, cell }) })
+  list.forEach((b, cell) => { const k = b.l.f.side || b.l.image || b.l.f.capFrom !== b.l.f.usual ? cell : `${b.l.shape}:${b.l.clear}:${b.l.stopper}`; kinds.has(k) || kinds.set(k, []); kinds.get(k).push({ ...b, cell }) })
   const inst = (own, size, fn) => new THREE.InstancedBufferAttribute(new Float32Array(own.flatMap(fn)), size)
   for (const own of kinds.values()) {
-    const { shape, clear, f } = own[0].l, P = parts(shape, clear, segs), color = new THREE.Color()
+    const { clear, stopper, f } = own[0].l, P = parts(own[0].l, segs), color = new THREE.Color()
     for (const part in P) {
       const g = P[part], im = new THREE.InstancedMesh(g, part === 'label' ? label : part === 'glass' ? (clear ? mats.clear : mats.dark) : mats[part], own.length)
       own.forEach((b, i) => {
@@ -86,8 +98,8 @@ export function buildBottles(list, mats, label, segs) {
       })
       if (part === 'label') g.setAttribute('cell', inst(own, 1, b => [b.cell]))
       else {
-        g.setAttribute('soak', inst(own, 4, b => part === 'glass' && clear ? [0, 0, 0, f.square > 2 ? f.r : 0] : [...b.l.soak, f.square > 2 ? f.r - .001 : 0]))
-        g.setAttribute('form', inst(own, 2, () => part === 'cap' ? [clear ? 0 : 1, f.h] : [fillLevel(f, clear), f.h]))
+        g.setAttribute('soak', inst(own, 4, b => part === 'glass' && clear ? [0, 0, 0, f.square > 2 ? f.r : 0] : [...b.l.soak.map(v => v * (b.l.rich ?? 1)), f.square > 2 ? f.r - .001 : 0]))
+        g.setAttribute('form', inst(own, 2, () => part === 'cap' ? [stopper ? 0 : 1, f.h] : [f.level, f.h]))
       }
       if (part === 'glass' && clear) im.renderOrder = 2
       im.computeBoundingSphere(); group.add(im)

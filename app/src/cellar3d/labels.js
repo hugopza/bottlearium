@@ -25,8 +25,7 @@ export function drawLabel(c, b, x, y, S, image) {
   const l = look(b), f = l.f, w = f.square > 2 ? 72 : f.span * f.r * 1000, h = (f.label[1] - f.label[0]) * 1000
   c.save(); c.translate(x, y); c.scale(S / w, S / h); c.beginPath(); c.rect(0, 0, w, h); c.clip()
   if (image) {
-    const k = Math.max(w / image.width, h / image.height), iw = image.width * k, ih = image.height * k
-    c.drawImage(image, (w - iw) / 2, (h - ih) / 2, iw, ih); c.restore(); return
+    c.drawImage(image, 0, 0, w, h); c.restore(); return
   }
   c.fillStyle = l.paper; c.fillRect(0, 0, w, h)
   c.globalAlpha = .05; c.fillStyle = l.ink                              // paper fibre
@@ -42,7 +41,7 @@ export function drawLabel(c, b, x, y, S, image) {
   c.restore()
 }
 // One texture for every label in view; cells shrink as the collection grows.
-export function atlas(list, pictureOf, max = 2048) {
+export function atlas(list, pictureOf, max = 2560) {
   const cols = Math.max(1, Math.ceil(Math.sqrt(list.length))), S = Math.min(256, Math.floor(max / cols))
   const cv = document.createElement('canvas'); cv.width = cv.height = cols * S
   const c = cv.getContext('2d', { willReadFrequently: true }); list.forEach((b, i) => drawLabel(c, b, i % cols * S, Math.floor(i / cols) * S, S, pictureOf(b)))

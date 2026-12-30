@@ -4,7 +4,19 @@ export type Product = { id: string; name: string; producer?: string; category?: 
 export type Edition = { id: string; productId: string; name?: string; vintage?: string };
 export type Variant = { id: string; editionId: string; geometryId?: string; volume?: number; abv?: number };
 export type Photo = { id: string; blob: Blob };
-export type Bottle = { id: string; variantId: string; addedAt: string; photo?: Photo; canonicalId?: string };
+/** What the drawn bottle copies from the real one. Read from the photo; every part is optional, and only reliable parts are kept. */
+export type Appearance = {
+  /** The real label, flattened and seen from the front, and where it sits: fractions of the bottle's height (from the base) and of its body width. */
+  label?: Photo & { bottom: number; top: number; width: number };
+  /** Outline from the base to the top: [height, radius], both as fractions of the bottle's height. */
+  profile?: [number, number][];
+  /** Colours as #rrggbb, without the light of the room. */
+  glass?: string;
+  capsule?: string;
+  /** Where the capsule starts, as a fraction of the bottle's height. */
+  capsuleFrom?: number;
+};
+export type Bottle = { id: string; variantId: string; addedAt: string; /** The original picture stays with its owner; others only see the appearance. */ photo?: Photo; appearance?: Appearance; canonicalId?: string; /** Place on the shelf of favourites, from 0. */ favorite?: number };
 
 export type BottleView = {
   bottle: Bottle;

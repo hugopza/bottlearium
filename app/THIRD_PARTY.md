@@ -13,6 +13,20 @@ SHA-256. `dict.json` is generated from the recognizer's `inference.yml`.
 
 Apache-2.0: https://www.apache.org/licenses/LICENSE-2.0
 
+# Photos of the example profiles
+
+Views cut from these panoramas of Poly Haven, all CC0. The people, places and bottles of the examples are fictional.
+
+| Files in `public/examples/` | Source |
+| --- | --- |
+| `terrace.webp`, `pergola.webp` | https://polyhaven.com/a/st_blaize_cafe_02 |
+| `deck.webp` | https://polyhaven.com/a/st_blaize_cafe_01 |
+| `harbour.webp`, `street.webp` | https://polyhaven.com/a/vignaioli |
+| `dinner.webp` | https://polyhaven.com/a/warm_restaurant_night |
+| `patio.webp` | https://polyhaven.com/a/qwantani_patio |
+| `garden.webp` | https://polyhaven.com/a/lythwood_terrace |
+| `river.webp` | https://polyhaven.com/a/nkuhlu |
+
 # Third-party components of the 3D cellar
 
 | Component | Use | Licence | Source |

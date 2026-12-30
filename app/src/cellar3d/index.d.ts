@@ -1,6 +1,14 @@
 export type CellarShape = 'bordeaux' | 'burgundy' | 'sparkling' | 'round' | 'square' | 'tall';
 export type CellarCategory = 'red' | 'white' | 'sparkling' | 'whisky' | 'rum' | 'gin' | 'tequila' | 'vodka' | 'brandy' | 'beer' | 'other';
 
+/** What was read from the real bottle. Fractions of its height; the label image is unrolled and `width` is the share of the body it covers seen from the front. */
+export type CellarAppearance = {
+  label?: { id?: string; blob: Blob; bottom: number; top: number; width: number };
+  profile?: readonly (readonly [number, number])[];
+  glass?: string;
+  capsule?: string;
+  capsuleFrom?: number;
+};
 /** One entry per distinct bottle. Repeated ids are ignored: records belong to the bottle, not to the cellar. */
 export type CellarBottle = {
   id: string;
@@ -12,6 +20,8 @@ export type CellarBottle = {
   shape?: CellarShape;
   /** Flat picture of the label only. Without it, a neutral label is drawn from the name. */
   label?: Blob | string;
+  /** Drawn over the shape and colours of the category. Parts that are missing or impossible are ignored. */
+  appearance?: CellarAppearance;
 };
 /** Where each bottle rests. Store it and pass it back so nothing moves between visits. */
 export type CellarSlots = Record<string, { bay: number; i: number }>;

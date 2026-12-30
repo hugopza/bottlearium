@@ -8,9 +8,10 @@ import type { CollectionStore } from './storage.ts';
 import type { Collection } from './pages.tsx';
 import { Camera } from './Camera.tsx';
 import { useLabelReading } from './useLabelReading.ts';
+import { meaning, words } from './social/words.ts';
 
 const defaultSharing: Sharing = { audience: 'followers', precision: 'none' };
-export const audienceLabels = { followers: 'Seguidors', public: 'Públic' };
+export const audienceLabels = { followers: words.followers.title, public: 'Públic' };
 
 function field(data: FormData, name: string) {
   return String(data.get(name) ?? '').trim();
@@ -53,7 +54,7 @@ export function BottleForm({ existing, collection, store, refresh }: {
         volume: field(data, 'volume') ? Number(field(data, 'volume')) : undefined,
         abv: field(data, 'abv') ? Number(field(data, 'abv')) : undefined,
       },
-      bottle: { id, variantId, addedAt: bottle?.addedAt ?? new Date().toISOString(), photo },
+      bottle: { id, variantId, addedAt: bottle?.addedAt ?? new Date().toISOString(), photo, favorite: bottle?.favorite },
       geometry,
     };
   }
@@ -93,7 +94,7 @@ export function BottleForm({ existing, collection, store, refresh }: {
     {camera && <Camera onPhoto={(captured) => { setPhoto(captured); setCamera(false); }}
       onClose={() => { if (photo) setCamera(false); else location.hash = '#/inici'; }} />}
     {(existing || photo) && <section className="narrow" hidden={camera}>
-      {existing && <BackLink href={detail}>Fitxa de l’ampolla</BackLink>}
+      {existing && <BackLink href={detail} />}
       <h1>{existing ? 'Edita l’ampolla' : 'Escaneja'}</h1>
       <form ref={form} className="editor" onSubmit={submit} onInvalid={(event) => {
         const details = (event.target as HTMLElement).closest('details');
@@ -213,9 +214,7 @@ export function MemoryForm({ view, existing, publication, store, refresh }: {
   }
 
   return <section className="narrow">
-    <BackLink href={existing ? `#/record/${existing.id}` : `#/ampolla/${view.bottle.id}`}>
-      {existing ? 'Record' : 'Fitxa de l’ampolla'}
-    </BackLink>
+    <BackLink href={existing ? `#/record/${existing.id}` : `#/ampolla/${view.bottle.id}`} />
     <h1>{existing ? 'Edita el record' : 'Nou record'}</h1>
     <div className="form-bottle"><span className="mini-bottle"><BottleArt view={view} /></span><strong>{bottleName(view)}</strong></div>
     <form className="editor" onSubmit={submit}>
@@ -283,8 +282,8 @@ function MemoryFields({ record, previewMemory, bottleLabel, busy, compact }: {
         <div className="fields">
           <label>Audiència <select value={sharing.audience}
             onChange={(event) => setSharing({ ...sharing, audience: event.target.value as Sharing['audience'] })}>
-            <option value="followers">Seguidors</option><option value="public">Públic</option>
-          </select></label>
+            {Object.entries(audienceLabels).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
+          </select>{sharing.audience === 'followers' && <small>{meaning.followers()}</small>}</label>
           <label>Precisió del lloc <select value={sharing.precision}
             onChange={(event) => setSharing({ ...sharing, precision: event.target.value as Sharing['precision'] })}>
             <option value="none">Cap</option><option value="region">Regió</option><option value="exact">Exacte</option>

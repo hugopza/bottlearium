@@ -10,6 +10,9 @@ export type Cellar3DProps = {
   onSelect: (bottleId: string | null) => void;
   onOpenBottle: (bottleId: string) => void;
   onShowList: () => void;
+  onClose: () => void;
+  /** Somebody else's bottles: their places on the shelves are not kept, so they never mix with the user's. */
+  visiting?: boolean;
 };
 
 // Only the layout of the shelves: losing it moves bottles, never deletes them.
@@ -33,7 +36,7 @@ const toCellar = (view: BottleView): CellarBottle => ({
   origin: view.product.origin, category: view.product.category, shape: view.geometry?.shape,
 });
 
-export default function Cellar3D({ bottles, selectedBottleId, onSelect, onOpenBottle, onShowList }: Cellar3DProps) {
+export default function Cellar3D({ bottles, selectedBottleId, onSelect, onOpenBottle, onShowList, onClose, visiting }: Cellar3DProps) {
   const container = useRef<HTMLDivElement>(null);
   const actions = useRef<HTMLDivElement>(null);
   const latest = useRef({ bottles, onSelect });
@@ -51,8 +54,8 @@ export default function Cellar3D({ bottles, selectedBottleId, onSelect, onOpenBo
         if (!active) return;
         if (!hasWebGL()) { setFailed(true); return; }
         const created = await createCellar(container.current!, {
-          bottles: latest.current.bottles.map(toCellar), slots: readSlots(),
-          onSlots: (slots) => { if (active) saveSlots(slots); },
+          bottles: latest.current.bottles.map(toCellar), slots: visiting ? {} : readSlots(),
+          onSlots: (slots) => { if (active && !visiting) saveSlots(slots); },
           onSelect: (id) => { if (active) latest.current.onSelect(id); },
           onView: (next) => { if (active) setView(next); },
           inspectInsets: () => ({ top: 72, bottom: (actions.current?.offsetHeight ?? 0) + 24 }),
@@ -86,7 +89,7 @@ export default function Cellar3D({ bottles, selectedBottleId, onSelect, onOpenBo
     <div className="cellar-top">
       {cellar && view !== 'aisle'
         ? <button className="glass-button" aria-label="Torna" onClick={() => cellar.back()}><Icon name="back" size={18} /></button>
-        : <a className="glass-button" aria-label="Tanca" href="#/vinoteca"><Icon name="close" size={18} /></a>}
+        : <button className="glass-button" aria-label="Tanca" onClick={onClose}><Icon name="close" size={18} /></button>}
     </div>
     <div ref={actions} className="cellar-actions">{cellar && selected && <>
       <strong>{bottleName(selected)}</strong>

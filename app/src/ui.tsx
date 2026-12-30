@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
+import { BottleImage } from './BottleImage.tsx';
 import { bottleName } from './model.ts';
 import type { BottleView, Photo } from './model.ts';
 import { cleanPhoto } from './photos.ts';
+import { goBack } from './social/nav.ts';
 
 const icons = {
   home: 'm3 10 9-7 9 7v10H3z M9 20v-6h6v6',
@@ -19,6 +21,14 @@ const icons = {
   pin: 'M19 10c0 5-7 11-7 11s-7-6-7-11a7 7 0 0 1 14 0Z M14 10a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z',
   book: 'M5 3h14v18H5z M8 8h8M8 12h8M8 16h5',
   close: 'm6 6 12 12M18 6 6 18',
+  heart: 'M12 20s-7.5-4.6-9-9.300C2 7 4.5 4.5 7.2 4.500c2 0 3.7 1.1 4.8 3 1.1-1.9 2.8-3 4.8-3C19.5 4.5 22 7 21 10.7 19.5 15.4 12 20 12 20Z',
+  chat: 'M20.5 11.500a8 8 0 0 1-11.7 7.100L4 20l1.4-4.600A8 8 0 1 1 20.5 11.500Z',
+  save: 'M6 4h12v16l-6-4.500L6 20Z',
+  star: 'm12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.900L3.5 9.700l5.9-.8Z',
+  more: 'M5.5 12h.01M12 12h.01M18.5 12h.01',
+  lock: 'M6 11h12v9H6z M8.5 11V8a3.5 3.5 0 0 1 7 0v3',
+  up: 'M12 19V5m-6 6 6-6 6 6',
+  grip: 'M5 9h14M5 15h14',
   cube: 'm12 3 8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9',
 };
 
@@ -39,13 +49,15 @@ export function PhotoImage({ photo, alt, className }: { photo: Photo; alt: strin
 
 export function BottleArt({ view }: { view: BottleView }) {
   if (view.bottle.photo) return <PhotoImage photo={view.bottle.photo} alt="" className="bottle-photo" />;
-  return <div className={`bottle-art art-${view.geometry?.shape ?? 'bordeaux'} tone-${view.product.category ?? 'other'}`} aria-hidden="true">
-    <div className="bottle-neck" /><div className="bottle-body"><span className="bottle-label"><i /></span></div>
-  </div>;
+  return <BottleImage view={view} />;
 }
 
-export function BackLink({ href, children }: { href: string; children: ReactNode }) {
-  return <a className="back-link" href={href}><Icon name="back" size={16} />{children}</a>;
+export function BackLink({ href, className = 'back-link', children }: { href: string; className?: string; children?: ReactNode }) {
+  return <a className={className} href={href} aria-label="Torna" onClick={(event) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+    event.preventDefault();
+    goBack(href);
+  }}><Icon name="back" />{children}</a>;
 }
 
 export function Photos({ photos }: { photos: Photo[] }) {
@@ -90,26 +102,32 @@ export function usePhotoUpload(apply: (photos: Photo[]) => void) {
   return { preparing, photoError, upload };
 }
 
-export function ConfirmAction({ label, question, onConfirm }: {
-  label: string; question: string; onConfirm: () => void;
+export function ConfirmDialog({ label, question, onConfirm, onClose }: {
+  label: string; question: string; onConfirm: () => void; onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { dialog.current?.showModal(); }, []);
   function confirm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     dialog.current?.close();
     onConfirm();
   }
+  return <dialog ref={dialog} aria-label={label} onClose={onClose}>
+    <form onSubmit={confirm}>
+      <p>{question}</p>
+      <div className="actions">
+        <button type="button" autoFocus className="button secondary" onClick={() => dialog.current?.close()}>Cancel·la</button>
+        <button className="button danger" type="submit">{label}</button>
+      </div>
+    </form>
+  </dialog>;
+}
+
+export function ConfirmAction({ label, question, onConfirm }: { label: string; question: string; onConfirm: () => void }) {
+  const [open, setOpen] = useState(false);
   return <>
-    <button className="button danger" type="button" onClick={() => dialog.current?.showModal()}>{label}</button>
-    <dialog ref={dialog} aria-label={label}>
-      <form onSubmit={confirm}>
-        <p>{question}</p>
-        <div className="actions">
-          <button type="button" autoFocus className="button secondary" onClick={() => dialog.current?.close()}>Cancel·la</button>
-          <button className="button danger" type="submit">{label}</button>
-        </div>
-      </form>
-    </dialog>
+    <button className="button danger" type="button" onClick={() => setOpen(true)}>{label}</button>
+    {open && <ConfirmDialog label={label} question={question} onConfirm={onConfirm} onClose={() => setOpen(false)} />}
   </>;
 }
 

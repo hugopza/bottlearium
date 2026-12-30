@@ -180,6 +180,19 @@ try {
   } finally { legacy.close(); }
   passed.push('Legacy duplicates retain links, records and publications');
 
+  const favorites = await openCollection(`${name}-favorites`);
+  try {
+    const order = async () => (await favorites.snapshot()).bottles.filter(({ bottle }) => bottle.favorite !== undefined)
+      .sort((one, other) => one.bottle.favorite - other.bottle.favorite).map(({ bottle }) => bottle.id).join();
+    const [one, two, three] = (await favorites.snapshot()).bottles;
+    await favorites.setFavorites([three.bottle.id, one.bottle.id, 'missing']);
+    assert(await order() === `${three.bottle.id},${one.bottle.id}`, 'Favourites lost their order');
+    await favorites.setFavorites([one.bottle.id, two.bottle.id, three.bottle.id]);
+    await favorites.deleteBottle(two);
+    assert(await order() === `${one.bottle.id},${three.bottle.id}`, 'A deleted bottle stayed as a favourite');
+  } finally { favorites.close(); indexedDB.deleteDatabase(`${name}-favorites`); }
+  passed.push('Favourites keep their order and leave with their bottle');
+
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 4;
   const jpeg = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg'));

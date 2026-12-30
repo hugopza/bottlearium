@@ -1,12 +1,13 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js'
-import { SHAPES, sweep } from './bottle.js'
+import { sweep } from './bottle.js'
 import { look, hash } from './look.js'
 import { atlas, drawLabel } from './labels.js'
 import { bottleMaterials, labelMaterial, buildBottles, freeBottles, studioScene } from './glass.js'
 import { place, baysFor } from './placement.js'
 import { safe, route, along, length } from './nav.js'
+import { opening } from './turn.js'
 
 const EYE = 1.55, EXPOSURE = .7, PIXELS = 1.6e6                      // most pixels drawn, whatever the screen
 const lum = 'vec3( .2126, .7152, .0722 )'
@@ -23,6 +24,7 @@ export async function createCellar(container, options = {}) {
   let renderer
   const trash = new Set(), keep = o => { trash.add(o); return o }
   let dead = false, raf = 0
+  const opened = opening()                                            // bottle portraits wait until the cellar is up
   const release = () => {
     if (dead) return
     dead = true; stop.abort(); cancelAnimationFrame(raf)
@@ -33,7 +35,7 @@ export async function createCellar(container, options = {}) {
     container.append(canvas)
     renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'high-performance' })
     return await build()
-  } catch (e) { release(); throw e }
+  } catch (e) { release(); throw e } finally { opened() }
 
   async function build() {
   const BASE = options.assets ?? '/', on = { select() {}, view() {}, slots() {}, ...Object.fromEntries([['select', options.onSelect], ['view', options.onView], ['slots', options.onSlots]].filter(x => x[1])) }
@@ -48,7 +50,7 @@ export async function createCellar(container, options = {}) {
     const image = await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); if (dead) return image.close()
     t.image = image; t.needsUpdate = true; renderer.initTexture(t); image.close()
   }
-  const uploadAll = async () => { for (const p of pictures) await upload(p) }
+  const uploadAll = async () => { for (const p of pictures) { await upload(p); renderer.getContext().finish(); await new Promise(go => setTimeout(go, 30)) } }
   const tex = async (url, srgb, repeat) => {
     const r = await fetch(BASE + url, { signal }); if (!r.ok) throw new Error(url + ' ' + r.status)
     const t = keep(new THREE.Texture()); t.flipY = false; pictures.push([t, await r.blob()])
@@ -132,16 +134,19 @@ export async function createCellar(container, options = {}) {
 
   let bottles = [], slots = options.slots ?? {}, L = 4, bays = 0, group = null, shadows = null, label = null, labelKey = ''
   const images = new Map()                                            // bottle id -> { src, image }: labels supplied by the app
-  const pictureOf = b => { const i = images.get(b.id); return i && i.src === b.label ? i.image : null }
+  const labelOf = b => look(b).image ?? b.label
+  const read = async src => { const r = typeof src === 'string' ? await fetch(src, { signal }) : null; if (r && !r.ok) throw r; return r ? r.blob() : src }
+  let painting = 0; keep({ dispose: () => clearTimeout(painting) })
+  const pictureOf = b => { const i = images.get(b.id); return i && i.src === labelOf(b) ? i.image : null }
   function loadLabels(items) {
     const ids = new Set(items.map(b => b.id)); for (const [id, i] of images) if (!ids.has(id)) { i.image?.close(); images.delete(id) }
     for (const b of items) {
-      const old = images.get(b.id); if (old?.src === b.label) continue
-      old?.image?.close(); images.delete(b.id); if (!b.label) continue
-      const entry = { src: b.label, image: null }; images.set(b.id, entry)
-      Promise.resolve(typeof b.label === 'string' ? fetch(b.label, { signal }).then(r => { if (!r.ok) throw r; return r.blob() }) : b.label).then(createImageBitmap).then(image => {
+      const src = labelOf(b), old = images.get(b.id); if (old?.src === src) continue
+      old?.image?.close(); images.delete(b.id); if (!src) continue
+      const entry = { src, image: null }; images.set(b.id, entry)
+      read(src).then(blob => createImageBitmap(blob, { resizeWidth: 256, resizeHeight: 256, resizeQuality: 'high' })).then(image => {   // as large as its place on the shelf; the inspection reads the original
         if (dead || images.get(b.id) !== entry) return image.close()
-        entry.image = image; paintLabels(); if (inspect?.b.id === b.id) openInspector(bottles.find(x => x.id === b.id), inspect.angle)
+        entry.image = image; painting ||= setTimeout(() => { painting = 0; if (!lost) paintLabels() }, 80); if (inspect?.b.id === b.id) openInspector(bottles.find(x => x.id === b.id), inspect.angle)
       }).catch(() => {})                                              // unreadable image: the drawn label stays
     }
   }
@@ -165,7 +170,7 @@ export async function createCellar(container, options = {}) {
       return { id: src.id, src, l, f, sp, m, inv: m.clone().invert(), centre: new THREE.Vector3(0, f.h / 2, 0).applyMatrix4(m), shelf: z, box: new THREE.Box3(new THREE.Vector3(-f.r, 0, -f.r), new THREE.Vector3(f.r, f.h, f.r)) }
     })
     loadLabels(items)
-    const key = JSON.stringify(bottles.map(b => [b.id, b.src.name, b.src.vintage, b.src.origin, b.src.category, b.l.shape, !!pictureOf(b.src)]))
+    const key = JSON.stringify(bottles.map(b => [b.id, b.src.name, b.src.vintage, b.src.origin, b.src.category, b.l.shape, b.l.f.label, b.l.f.span, !!pictureOf(b.src)]))
     if (key !== labelKey || !label) { labelKey = key; paintLabels() }
     if (group) freeBottles(group); drop(shadows); shadows?.removeFromParent(); shadows = null
     scene.add(group = buildBottles(bottles, rackMats, label, 40))
@@ -280,13 +285,15 @@ export async function createCellar(container, options = {}) {
   // ---- inspection: the same model under studio light
   const studio = new THREE.Scene(), eye = new THREE.PerspectiveCamera(20, 1, .1, 10); studio.background = new THREE.Color(options.background ?? '#f3eee5')
   let inspect = null
-  function openInspector(b, angle = 0) {
+  function openInspector(b, angle = 0, original) {
     freeInspector()
     if (!envs[1]) studioLight()
-    const c = document.createElement('canvas'); c.width = c.height = 1024; drawLabel(c.getContext('2d', { willReadFrequently: true }), b.src, 0, 0, 1024, pictureOf(b.src))
+    const c = document.createElement('canvas'); c.width = c.height = 1024; drawLabel(c.getContext('2d', { willReadFrequently: true }), b.src, 0, 0, 1024, original ?? pictureOf(b.src))
     const mat = labelMaterial(canvasTexture(c), 1, true), g = buildBottles([{ l: b.l, m: new THREE.Matrix4() }], studioMats, mat, 96)
     const sh = new THREE.Mesh(blobGeo, blobMat.clone()); sh.material.opacity = .38; sh.scale.set(b.f.r * 3.1, 1, b.f.r * 2.7); sh.position.y = -.0005
     studio.add(sh, g); inspect = { b, g, sh, mat, h: b.f.h, angle }; invalidate()
+    const src = labelOf(b.src), mine = inspect
+    if (src && !original) read(src).then(createImageBitmap).then(image => { if (!dead && !lost && inspect === mine) openInspector(b, inspect.angle, image); image.close() }).catch(() => {})
   }
   function freeInspector() { if (!inspect) return; freeBottles(inspect.g); drop(inspect.mat.map); inspect.mat.dispose(); inspect.sh.material.dispose(); inspect.sh.removeFromParent(); inspect = null }
   function closeInspector() { if (!inspect) return; freeInspector(); invalidate(); on.view(from ? 'near' : 'aisle') }
@@ -312,7 +319,7 @@ export async function createCellar(container, options = {}) {
       const d = Math.max(h * H / room, inspect.b.f.r * 2.6 * H / w) / (2 * Math.tan(eye.fov * Math.PI / 360)) / .9
       eye.aspect = w / H; eye.position.set(0, h / 2 + d * .07, d); eye.lookAt(0, h / 2, 0)
       eye.setViewOffset(w, H, 0, H / 2 - (top + room / 2), w, H)
-      inspect.g.rotation.y = inspect.angle; renderer.toneMappingExposure = 1; renderer.render(studio, eye)
+      inspect.g.rotation.y = inspect.angle; renderer.toneMappingExposure = 1; renderer.toneMapping = THREE.NeutralToneMapping; renderer.render(studio, eye); renderer.toneMapping = THREE.ACESFilmicToneMapping
     } else { sync(); renderer.toneMappingExposure = EXPOSURE; renderer.render(scene, camera) }
   }
   let last = 0, lost = false

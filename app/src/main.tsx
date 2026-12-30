@@ -1,12 +1,21 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { openCollection } from './storage.ts';
 import type { CollectionStore } from './storage.ts';
 import { BottleForm, MemoryForm } from './forms.tsx';
-import { BottleDetails, Cellar, Home, MemoryDetails, MemoryList, Profile } from './pages.tsx';
+import { BottleDetails, Cellar, MemoryDetails, PersonCellar } from './pages.tsx';
 import type { Collection } from './pages.tsx';
-import { BackLink, Icon } from './ui.tsx';
+import { Icon } from './ui.tsx';
+import { failure, SessionContext } from './social/context.ts';
+import type { Session } from './social/context.ts';
+import { Feed, PostPage, SavedPosts } from './social/Feed.tsx';
+import { LocalSocial } from './social/local.ts';
+import { savedScroll, startNavigation, usePath } from './social/nav.ts';
+import { EditProfile, OrderFavorites, PeopleList, PersonBottle, PersonPage, Requests } from './social/Profile.tsx';
+import { refreshQueries } from './social/query.ts';
+import { PlacePage, Search } from './social/Search.tsx';
 import './styles.css';
+import './social/social.css';
 
 const navigation = [
   { route: 'inici', label: 'Inici', icon: 'home' },
@@ -19,19 +28,38 @@ function Missing() {
   return <section><h1>Pàgina no trobada</h1><a className="button primary" href="#/inici">Torna a l’inici</a></section>;
 }
 
+function decode(value: string) {
+  try { return decodeURIComponent(value); } catch { return value; }
+}
+
 function Page({ path, data, store, refresh }: {
   path: string; data: Collection; store: CollectionStore; refresh: () => Promise<void>;
 }) {
-  const [section, id, action, step] = path.split('/');
-  if (section === 'inici' && !id) return <Home {...data} />;
+  const [section, id, action, step, more] = path.split('/').map(decode);
+  if (section === 'persona' && action === 'vinoteca' && step === '3d') return <PersonCellar key={path} handle={id} show3D initialBottleId={more} />;
+  if (more !== undefined) return <Missing />;
+  if (section === 'inici' && !id) return <Feed />;
+  if (section === 'publicacio' && id && !action) return <PostPage key={id} id={id} />;
+  if (section === 'cerca' && id === 'llocs' && action && !step) return <PlacePage name={action} />;
+  if (section === 'cerca' && (!id || id === 'ampolles' || id === 'llocs') && !action) return <Search tab={id} />;
   if (section === 'vinoteca' && (!id || id === '3d') && !step) {
     return <Cellar key={action} bottles={data.bottles} show3D={id === '3d'} initialBottleId={action} />;
   }
   if (section === 'escaneja' && !id) return <BottleForm collection={data} store={store} refresh={refresh} />;
-  if (section === 'perfil' && !id) return <Profile {...data} />;
-  if (section === 'perfil' && id === 'records' && !action) return <section className="narrow">
-    <BackLink href="#/perfil">Perfil</BackLink><h1>Records</h1><MemoryList {...data} />
-  </section>;
+  if (section === 'perfil' && !action) {
+    if (!id) return <PersonPage />;
+    if (id === 'edita') return <EditProfile />;
+    if (id === 'desats') return <SavedPosts />;
+    if (id === 'preferides') return <OrderFavorites />;
+    if (id === 'sollicituds') return <Requests />;
+  }
+  if (section === 'persona' && id) {
+    if (!action) return <PersonPage key={id} handle={id} />;
+    if (action === 'tastadors' && !step) return <PeopleList key={path} handle={id} list="followers" />;
+    if (action === 'cellers' && !step) return <PeopleList key={path} handle={id} list="following" />;
+    if (action === 'vinoteca' && !step) return <PersonCellar key={path} handle={id} show3D={false} />;
+    if (action === 'ampolla' && step) return <PersonBottle key={path} handle={id} id={step} />;
+  }
   if (section === 'ampolla') {
     const bottleId = data.aliases.get(id) ?? id;
     const view = data.bottles.find(({ bottle }) => bottle.id === bottleId);
@@ -52,16 +80,18 @@ function Page({ path, data, store, refresh }: {
   return <Missing />;
 }
 
-function getPath() {
-  return location.hash.replace(/^#\/?/, '').replace(/\/$/, '') || 'inici';
-}
+const favoritesOf = ({ bottles }: Collection) => bottles.filter(({ bottle }) => bottle.favorite !== undefined)
+  .sort((a, b) => a.bottle.favorite! - b.bottle.favorite!).map(({ bottle }) => bottle.id);
 
 function App() {
-  const [path, setPath] = useState(getPath);
+  const path = usePath();
   const [store, setStore] = useState<CollectionStore>();
   const [data, setData] = useState<Collection>();
+  const [favorites, showFavorites] = useState<string[]>([]);
   const [failed, setFailed] = useState(false);
+  const [message, setMessage] = useState<{ text: string }>();
   const main = useRef<HTMLElement>(null);
+  const saving = useRef<Promise<unknown>>(Promise.resolve());
 
   useEffect(() => {
     let active = true;
@@ -71,7 +101,7 @@ function App() {
         opened = await openCollection();
         if (!active) { opened.close(); return; }
         const collection = await opened.snapshot();
-        if (active) { setStore(opened); setData(collection); }
+        if (active) { setStore(opened); setData(collection); showFavorites(favoritesOf(collection)); }
       } catch {
         if (active) setFailed(true);
       }
@@ -80,31 +110,51 @@ function App() {
     return () => { active = false; opened?.close(); };
   }, []);
 
+  useEffect(() => startNavigation(() => main.current?.focus({ preventScroll: true })), []);
+  useLayoutEffect(() => { window.scrollTo(0, savedScroll()); }, [path]);
   useEffect(() => {
-    function onRoute() {
-      setPath(getPath());
-      window.scrollTo(0, 0);
-      main.current?.focus({ preventScroll: true });
-    }
-    window.addEventListener('hashchange', onRoute);
-    return () => window.removeEventListener('hashchange', onRoute);
-  }, []);
+    if (!message) return;
+    const timer = setTimeout(() => setMessage(undefined), 4000);
+    return () => clearTimeout(timer);
+  }, [message]);
+
+  const refresh = useCallback(async () => {
+    const collection = await store!.snapshot();
+    setData(collection);
+    showFavorites(favoritesOf(collection));
+    refreshQueries();
+  }, [store]);
+  const api = useMemo(() => store && new LocalSocial(store), [store]);
+  const session = useMemo<Session | undefined>(() => store && data && api && {
+    api, store, collection: data, refresh, favorites,
+    setFavorites(ids) {
+      showFavorites(ids);
+      // One after the other: the last touch is the one that stays.
+      saving.current = saving.current.then(() => api.setFavorites(ids)).catch(async () => {
+        setMessage({ text: failure });
+        await refresh().catch(() => {});
+      });
+    },
+    notify: (text) => setMessage({ text }),
+  }, [api, store, data, refresh, favorites]);
 
   const section = path.split('/')[0];
-  const current = section === 'ampolla' ? 'vinoteca' : section === 'record' ? 'perfil' : section;
+  const current = section === 'ampolla' ? 'vinoteca' : section === 'record' ? 'perfil' : ['publicacio', 'cerca', 'persona'].includes(section) ? 'inici' : section;
   return <>
-    <header className="site-header"><div className="header-inner">
-      <a className="wordmark" href="#/inici"><Icon name="bottle" size={27} />Bottlearium</a>
+    <header className={`site-header ${path === 'inici' ? 'at-home' : ''}`}><div className="header-inner">
+      <a className="wordmark" href="#/inici">Bottlearium</a>
+      <a className="plain-button" href="#/cerca" aria-label="Cerca"><Icon name="search" size={25} /></a>
     </div></header>
     <nav className="site-nav" aria-label="Navegació principal"><div className="nav-inner">
-      {navigation.map(({ route, label, icon }) => <a key={route} href={`#/${route}`}
-        aria-current={current === route ? (path === route ? 'page' : 'location') : undefined}><Icon name={icon} /><span>{label}</span></a>)}
+      {navigation.map(({ route, label, icon }) => <a key={route} href={`#/${route}`} aria-label={label}
+        aria-current={current === route ? (path === route ? 'page' : 'location') : undefined}><Icon name={icon} size={26} /></a>)}
     </div></nav>
-    <main ref={main} tabIndex={-1} className={`main section-${current}`}>
+    <main ref={main} tabIndex={-1} className={`main section-${section}`}>
       {failed ? <p role="alert">No s’ha pogut obrir el magatzem local. Recarrega la pàgina per tornar-ho a provar.</p>
-        : data && store ? <Page path={path} data={data} store={store} refresh={async () => setData(await store.snapshot())} />
-        : <p role="status">Carregant Bottlearium…</p>}
+        : session ? <SessionContext value={session}><Page path={path} data={session.collection} store={session.store} refresh={refresh} /></SessionContext>
+        : <p className="sr-only" role="status">Carregant Bottlearium…</p>}
     </main>
+    <div className="toast" role="status">{message && <span key={message.text}>{message.text}</span>}</div>
   </>;
 }
 

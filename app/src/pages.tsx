@@ -1,141 +1,94 @@
 import { lazy, Suspense, useState } from 'react';
-import { exampleBottles, exampleMemories } from './examples.ts';
 import { bottleMetadata, bottleName, categories, displayDate } from './model.ts';
-import type { BottleView, MemoryEntry, Publication, PublicationContent } from './model.ts';
+import type { BottleView, MemoryEntry, Publication } from './model.ts';
 import type { CollectionStore } from './storage.ts';
 import { audienceLabels } from './forms.tsx';
-import { BackLink, BottleArt, BottleLink, ConfirmAction, Icon, Location, PhotoImage, Photos } from './ui.tsx';
+import { BackLink, BottleArt, BottleLink, ConfirmAction, Icon, Location, Photos } from './ui.tsx';
+import type { Person } from './social/api.ts';
+import { useSession } from './social/context.ts';
+import { normalize } from './social/format.ts';
+import { goBack } from './social/nav.ts';
+import { Empty, FavoriteButton, PageHead, personHref, Status } from './social/parts.tsx';
+import { useQuery } from './social/query.ts';
 
 const Cellar3D = lazy(() => import('./Cellar3D.tsx'));
 export type Collection = Awaited<ReturnType<CollectionStore['snapshot']>>;
 
-const normalize = (value: string) => value.toLocaleLowerCase('ca').normalize('NFD').replace(/\p{Diacritic}/gu, '');
 const recentMemories = (memories: MemoryEntry[]) => [...memories].sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
 
-export function Cellar({ bottles, show3D, initialBottleId }: { bottles: BottleView[]; show3D: boolean; initialBottleId?: string }) {
+/** The user's collection, or somebody else's to look at. */
+export function Cellar({ bottles, show3D, initialBottleId, person }: {
+  bottles: BottleView[]; show3D: boolean; initialBottleId?: string; person?: Person;
+}) {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('');
   const [origin, setOrigin] = useState('');
   const [selected, setSelected] = useState(() => bottles.find(({ bottle }) => bottle.id === initialBottleId)?.bottle.id ?? null);
+  const base = person ? personHref(person.handle, 'vinoteca') : '#/vinoteca';
+  const hrefOf = (id: string) => person ? personHref(person.handle, `ampolla/${id}`) : `#/ampolla/${id}`;
   const origins = [...new Set(bottles.flatMap(({ product }) => product.origin ? [product.origin] : []))]
     .sort((a, b) => a.localeCompare(b, 'ca'));
   const visible = bottles.filter((view) => (
     (!category || view.product.category === category) && (!origin || view.product.origin === origin) &&
-    normalize([bottleName(view), view.product.producer, bottleMetadata(view)].join(' ')).includes(normalize(query.trim()))
+    normalize([bottleName(view), view.product.producer, bottleMetadata(view)].join(' ')).includes(normalize(query))
   )).sort((a, b) => b.bottle.addedAt.localeCompare(a.bottle.addedAt) || bottleName(a).localeCompare(bottleName(b), 'ca'));
 
+  if (show3D) return <Suspense fallback={<div className="cellar-3d"><p role="status">Carregant la vista 3D…</p></div>}>
+    <Cellar3D bottles={bottles} selectedBottleId={selected} onSelect={setSelected} visiting={Boolean(person)}
+      onOpenBottle={(id) => {
+        history.replaceState(history.state, '', `${base}/3d/${id}`); // Going back returns to this bottle.
+        location.hash = hrefOf(id);
+      }}
+      onClose={() => goBack(person ? personHref(person.handle) : base)} onShowList={() => { location.hash = base; }} />
+  </Suspense>;
+
   return <section>
-    <div className="page-title"><h1>Vinoteca</h1>
+    <div className="page-title">{person && <BackLink href={personHref(person.handle)} />}
+      <h1>{person ? <><span className="sr-only">Vinoteca de </span>{person.name}</> : 'Vinoteca'}</h1>
       <div className="segmented" aria-label="Vista de la vinoteca">
-        <a href="#/vinoteca" aria-current={!show3D ? 'page' : undefined}>Llista</a>
-        <a href="#/vinoteca/3d" aria-current={show3D ? 'page' : undefined}>3D</a>
+        <a href={base} aria-current="page">Llista</a><a href={`${base}/3d`}>3D</a>
       </div>
     </div>
-    {show3D ? <Suspense fallback={<div className="cellar-3d"><p role="status">Carregant la vista 3D…</p></div>}>
-      <Cellar3D bottles={bottles} selectedBottleId={selected} onSelect={setSelected}
-        onOpenBottle={(id) => {
-          history.replaceState(null, '', `#/vinoteca/3d/${id}`); // Going back returns to this bottle.
-          location.hash = `#/ampolla/${id}`;
-        }}
-        onShowList={() => { location.hash = '#/vinoteca'; }} />
-    </Suspense> : <>
-      <label className="search"><Icon name="search" size={20} /><span className="sr-only">Cerca una ampolla</span>
-        <input type="search" placeholder="Cerca una ampolla" value={query} onChange={(event) => setQuery(event.target.value)} />
-      </label>
-      <div className="filters fields">
-        <label><span className="sr-only">Categoria</span><select value={category} onChange={(event) => setCategory(event.target.value)}>
-          <option value="">Totes les categories</option>
-          {Object.entries(categories).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
-        </select></label>
-        <label><span className="sr-only">Regió d’origen</span><select value={origin} onChange={(event) => setOrigin(event.target.value)}>
-          <option value="">Totes les regions</option>
-          {origins.map((label) => <option key={label}>{label}</option>)}
-        </select></label>
-      </div>
-      <ul className="bottle-list">
-        {visible.map((view) => <li key={view.bottle.id}><a href={`#/ampolla/${view.bottle.id}`}>
-          <span className="list-art"><BottleArt view={view} /></span>
-          <span className="row-copy"><strong>{bottleName(view)}</strong>
-            {view.product.producer && <span>{view.product.producer}</span>}
-            <small>{bottleMetadata(view)}</small>
-          </span><Icon name="arrow" size={18} />
-        </a></li>)}
-      </ul>
-      {!visible.length && <p className="empty" role="status">{bottles.length ? 'Cap ampolla coincideix amb la cerca.' : 'Encara no tens cap ampolla.'}</p>}
-      <a className="button primary list-add" href="#/escaneja"><Icon name="plus" size={18} /> Nova ampolla</a>
-    </>}
+    <label className="search"><Icon name="search" size={20} /><span className="sr-only">Cerca una ampolla</span>
+      <input type="search" placeholder="Cerca una ampolla" value={query} onChange={(event) => setQuery(event.target.value)} />
+    </label>
+    <div className="filters fields">
+      <label><span className="sr-only">Categoria</span><select value={category} onChange={(event) => setCategory(event.target.value)}>
+        <option value="">Totes les categories</option>
+        {Object.entries(categories).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
+      </select></label>
+      <label><span className="sr-only">Regió d’origen</span><select value={origin} onChange={(event) => setOrigin(event.target.value)}>
+        <option value="">Totes les regions</option>
+        {origins.map((label) => <option key={label}>{label}</option>)}
+      </select></label>
+    </div>
+    <ul className="bottle-list">
+      {visible.map((view) => <li key={view.bottle.id}><a href={hrefOf(view.bottle.id)}>
+        <span className="list-art"><BottleArt view={view} /></span>
+        <span className="row-copy"><strong>{bottleName(view)}</strong>
+          {view.product.producer && <span>{view.product.producer}</span>}
+          <small>{bottleMetadata(view)}</small>
+        </span>
+      </a>{!person && <FavoriteButton view={view} />}</li>)}
+    </ul>
+    {!visible.length && <p className="empty" role="status">{bottles.length ? 'Cap ampolla coincideix amb la cerca.'
+      : person ? 'Encara no hi ha cap ampolla.' : 'Encara no tens cap ampolla.'}</p>}
+    {!person && <a className="button primary list-add" href="#/escaneja"><Icon name="plus" size={18} /> Nova ampolla</a>}
   </section>;
 }
 
-function FeedCard({ view, linkBottle, example, published, memoryId, content, audience, index }: {
-  view: BottleView; linkBottle: boolean; example: boolean; published: string;
-  memoryId: string; content: PublicationContent; audience?: string; index: number;
-}) {
-  const title = content.title || bottleName(view);
-  const count = example ? 1 : content.photos.length;
-  const name = <><Icon name="bottle" size={15} /><span>{bottleName(view)}</span></>;
-  return <article className="feed-card">
-    <header className="feed-author">
-      <span className="avatar" aria-hidden="true"><Icon name={example ? 'book' : 'profile'} size={17} /></span>
-      <div><strong>{example ? 'Exemple fictici' : 'Tu'}</strong>
-        <small>{[content.location, displayDate(content.date ?? published), audience].filter(Boolean).join(' · ')}</small></div>
-    </header>
-    <div className="feed-media">
-      {count > 0 && <div className="feed-photos" tabIndex={count > 1 ? 0 : undefined}>
-        {example ? <img src={`/example-${index + 1}.webp`} alt="" />
-          : content.photos.map((photo, position) => <PhotoImage key={photo.id} photo={photo} alt={`Foto del record ${position + 1}`} />)}
-      </div>}
-      {count > 1 && <span className="feed-count">{count} fotos</span>}
-      {linkBottle ? <a className="feed-bottle" href={`#/ampolla/${view.bottle.id}`}>{name}</a> : <span className="feed-bottle">{name}</span>}
-    </div>
-    <div className="feed-copy">
-      <h2>{example ? title : <a href={`#/record/${memoryId}`}>{title}</a>}</h2>
-      {content.comment && <p className="comment">{content.comment}</p>}
-      {content.rating && <div className="rating" role="img" aria-label={`${content.rating} de 5`}>{'★'.repeat(content.rating)}<span>{'★'.repeat(5 - content.rating)}</span></div>}
-    </div>
-  </article>;
+export function PersonCellar({ handle, show3D, initialBottleId }: { handle: string; show3D: boolean; initialBottleId?: string }) {
+  const { api } = useSession();
+  const { value: person, loaded, failed } = useQuery(`person:${handle}`, () => api.person(handle));
+  if (person?.visible) return <VisibleCellar key={person.id} person={person} show3D={show3D} initialBottleId={initialBottleId} />;
+  return <section className="narrow"><PageHead title="Vinoteca" back={personHref(handle)} /><Status loaded={loaded} failed={failed} />
+    {loaded && <Empty title={person ? 'Aquest perfil és privat' : 'Aquest perfil no està disponible'} />}</section>;
 }
 
-export function Home({ bottles, publications }: Pick<Collection, 'bottles' | 'publications'>) {
-  const examples = exampleMemories.map((memory, index) => ({
-    id: memory.id, view: exampleBottles[index], linkBottle: bottles.some(({ bottle }) => bottle.id === memory.bottleId),
-    example: true, published: memory.date, memoryId: memory.id, index,
-    content: { title: memory.title, comment: memory.comment, location: memory.place.region, photos: [], date: memory.date },
-  }));
-  const own = publications.flatMap((publication) => {
-    const view = bottles.find(({ bottle }) => bottle.id === publication.bottleId);
-    return view ? [{
-      id: publication.id, view, linkBottle: true, example: false, published: publication.publishedAt,
-      memoryId: publication.memoryId, content: publication.content, audience: audienceLabels[publication.sharing.audience], index: 0,
-    }] : [];
-  });
-  const feed = [...examples, ...own].sort((a, b) => b.published.localeCompare(a.published) || a.id.localeCompare(b.id));
-  return <section className="feed"><h1 className="sr-only">Inici</h1>
-    {feed.map(({ id, ...card }) => <FeedCard key={id} {...card} />)}
-  </section>;
-}
-
-export function Profile({ bottles, memories, publications }: Collection) {
-  return <section className="profile">
-    <h1>Perfil</h1>
-    <div className="profile-header">
-      <span className="avatar large-avatar" aria-hidden="true"><Icon name="profile" size={30} /></span>
-      <h2>Perfil de mostra</h2>
-      <dl className="counts">
-        <div><dt>Ampolles</dt><dd>{bottles.length}</dd></div>
-        <div><dt>Records</dt><dd>{memories.length}</dd></div>
-        <div><dt>Publicacions</dt><dd>{publications.length}</dd></div>
-      </dl>
-    </div>
-    <a className="cellar-preview" href="#/vinoteca/3d">
-      <img src="/cellar.webp" alt="" />
-      <span>Visita la vinoteca <Icon name="arrow" size={18} /></span>
-    </a>
-    <div className="profile-links">
-      <a href="#/vinoteca"><Icon name="cellar" /><strong>Ampolles</strong><Icon name="arrow" size={17} /></a>
-      <a href="#/perfil/records"><Icon name="book" /><strong>Records</strong><Icon name="arrow" size={17} /></a>
-    </div>
-  </section>;
+function VisibleCellar({ person, ...view }: { person: Person; show3D: boolean; initialBottleId?: string }) {
+  const { api } = useSession();
+  const { value, ...status } = useQuery(`cellar:${person.id}`, () => api.cellar(person.id));
+  return value ? <Cellar bottles={value} person={person} {...view} /> : <Status {...status} />;
 }
 
 export function MemoryList({ memories, bottles }: Pick<Collection, 'memories' | 'bottles'>) {
@@ -170,7 +123,7 @@ export function BottleDetails({ view, memories, store, refresh }: {
 }) {
   const { busy, error, run } = useAction(refresh);
   return <section className="narrow">
-    <BackLink href="#/vinoteca">Vinoteca</BackLink>
+    <div className="page-title"><BackLink href="#/vinoteca" /><FavoriteButton view={view} /></div>
     <div className="detail-art"><BottleArt view={view} /></div>
     <h1>{bottleName(view)}</h1>
     {view.product.producer && <p className="producer">{view.product.producer}</p>}
@@ -192,7 +145,7 @@ export function MemoryDetails({ memory, view, publication, store, refresh }: {
   const { busy, error, run } = useAction(refresh);
   const pending = memory.pending;
   return <section className="narrow memory-detail">
-    <BackLink href={`#/ampolla/${view.bottle.id}`}>Fitxa de l’ampolla</BackLink>
+    <BackLink href={`#/ampolla/${view.bottle.id}`} />
     <h1>{memory.title || 'Record'}</h1>
     <p className="muted"><time dateTime={memory.date}>{displayDate(memory.date)}</time></p>
     <Photos photos={memory.photos} />
