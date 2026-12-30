@@ -19,7 +19,7 @@ export type Person = PersonRef & {
   bottles: number;
   followers: number;
   following: number;
-  /** A few bottles to recognise the collection at a glance. */
+  /** A few bottles to recognise the collection at a glance: favourites first, in their order, then the latest. */
   preview: BottleView[];
 };
 
@@ -61,6 +61,10 @@ export interface SocialApi {
   posts(personId: string, after?: string): Promise<Page<Post>>;
   /** The whole collection, for the list and the 3D cellar. Empty when the profile is not visible. */
   cellar(personId: string): Promise<BottleView[]>;
+  /** Bottles the person marked as favourites, in the order they chose. Empty when the profile is not visible. */
+  favorites(personId: string): Promise<BottleView[]>;
+  /** Replaces the user's own favourites. The order is the order on the shelf. */
+  setFavorites(bottleIds: string[]): Promise<void>;
   followers(personId: string, after?: string): Promise<Page<Person>>;
   following(personId: string, after?: string): Promise<Page<Person>>;
 
