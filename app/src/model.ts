@@ -16,7 +16,7 @@ export type Appearance = {
   /** Where the capsule starts, as a fraction of the bottle's height. */
   capsuleFrom?: number;
 };
-export type Bottle = { id: string; variantId: string; addedAt: string; /** The original picture stays with its owner; others only see the appearance. */ photo?: Photo; appearance?: Appearance; canonicalId?: string; /** Place on the shelf of favourites, from 0. */ favorite?: number };
+export type Bottle = { id: string; variantId: string; addedAt: string; /** The original picture stays with its owner; others only see the appearance. */ photo?: Photo; /** Close pictures of the labels, as private as the photo. */ labels?: { front?: Photo; back?: Photo }; appearance?: Appearance; canonicalId?: string; /** Place on the shelf of favourites, from 0. */ favorite?: number };
 
 export type BottleView = {
   bottle: Bottle;

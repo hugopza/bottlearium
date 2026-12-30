@@ -273,6 +273,31 @@ try {
   } finally { favorites.close(); indexedDB.deleteDatabase(`${name}-favorites`); }
   passed.push('Favourites keep their order and leave with their bottle');
 
+  const labelled = await openCollection(`${name}-labels`);
+  try {
+    const picture = (id) => ({ id, blob: new Blob([id], { type: 'image/jpeg' }) });
+    const scan = (id, bottle) => ({
+      product: { id: `${id}-product`, name: 'Labels fixture', category: 'wine' }, edition: { id: `${id}-edition`, productId: `${id}-product` },
+      variant: { id: `${id}-variant`, editionId: `${id}-edition` }, bottle: { id, variantId: `${id}-variant`, addedAt: '2025-05-19', ...bottle },
+    });
+    const note = (id) => ({ id, bottleId: 'old', title: '', comment: '', date: '2025-05-19', place: { region: '', exact: '' }, photos: [] });
+    const read = async () => (await labelled.snapshot()).bottles.find(({ bottle }) => bottle.id === 'old');
+    await labelled.saveBottle(scan('old', { photo: picture('own') }));
+    assert(!(await read()).bottle.labels, 'A bottle without labels gained them');
+    await labelled.saveScan(scan('again', { photo: picture('new'), labels: { front: picture('front') } }), note('labels-one'), null);
+    await labelled.saveScan(scan('more', { labels: { front: picture('other'), back: picture('back') } }), note('labels-two'), null);
+    const kept = await read();
+    assert(kept.bottle.photo.id === 'own' && kept.bottle.labels.front.id === 'front' && await kept.bottle.labels.back.blob.text() === 'back',
+      'A repeated scan replaced or lost pictures');
+    assert((await labelled.snapshot()).memories.every(({ photos }) => !photos.length), 'Label pictures reached the records');
+    await labelled.saveBottle({ ...kept, bottle: { ...kept.bottle, labels: { front: picture('edited') } } });
+    const edited = (await read()).bottle.labels;
+    assert(edited.front.id === 'edited' && !edited.back, 'Edited labels did not persist');
+    await labelled.deleteBottle(kept);
+    assert(!await read(), 'A deleted bottle kept its labels');
+  } finally { labelled.close(); indexedDB.deleteDatabase(`${name}-labels`); }
+  passed.push('Label pictures persist, edit and leave with their bottle, and old bottles work without them');
+
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 4;
   const jpeg = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg'));

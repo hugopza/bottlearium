@@ -2,11 +2,14 @@ import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { BottleView, Category, Memory, MemoryEntry, Photo, Publication, Sharing } from './model.ts';
 import { bottleName, categories, displayDate, localDate, projectMemory } from './model.ts';
-import { BackLink, BottleArt, FilePicker, Icon, Location, PhotoImage, Photos, usePhotoUpload } from './ui.tsx';
+import { BackLink, BottleArt, ConfirmDialog, FilePicker, Icon, Location, PhotoImage, Photos, usePhotoUpload } from './ui.tsx';
 import { BottleChoiceError, DuplicateBottleError, MissingEntryError, matchingBottles, saveMemoryAndPublication } from './storage.ts';
 import type { CollectionStore, EditTarget } from './storage.ts';
 import type { Collection } from './pages.tsx';
 import { Camera } from './Camera.tsx';
+import { cleanPhoto } from './photos.ts';
+import type { ScanKind, ScanPhotos } from './photos.ts';
+import { EditScanStrip, ScanStrip } from './ScanPhotos.tsx';
 import { useLabelReading } from './useLabelReading.ts';
 import { meaning, words } from './social/words.ts';
 
@@ -16,6 +19,9 @@ export const audienceLabels = { followers: words.followers.title, public: 'Públ
 function field(data: FormData, name: string) {
   return String(data.get(name) ?? '').trim();
 }
+
+/** Pictures of a scan left halfway, for example by going back. The next scan goes on from here. */
+let unfinished: ScanPhotos = {};
 
 async function showSaved(refresh: () => Promise<void>, route: string, destination: string) {
   // The write committed. Retry only the read, then let startup reopen the store if necessary.
@@ -35,23 +41,52 @@ export function BottleForm({ existing, collection, store, refresh }: {
   existing?: BottleView; collection?: Collection; store: CollectionStore; refresh: () => Promise<void>;
 }) {
   const [id] = useState(() => existing?.bottle.id ?? crypto.randomUUID());
-  const [photo, setPhoto] = useState<Photo | undefined>(existing?.bottle.photo);
+  const [photos, setPhotos] = useState<ScanPhotos>(() => existing ? { ...existing.bottle.labels, whole: existing.bottle.photo } : unfinished);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [camera, setCamera] = useState(!existing);
+  const [scanned, setScanned] = useState(Boolean(existing));
+  /** 'scan' asks for the three pictures; a kind takes only that one again. */
+  const [camera, setCamera] = useState<'scan' | ScanKind | undefined>(existing ? undefined : 'scan');
+  const [leaving, setLeaving] = useState(false);
+  const [preparing, setPreparing] = useState(false);
+  const [photoError, setPhotoError] = useState('');
   const [draft, setDraft] = useState<BottleView>();
   const [choice, setChoice] = useState<string | null>();
-  const { upload, preparing, photoError } = usePhotoUpload(([first]) => setPhoto(first));
-  const record = useMemoryDraft(id, []);
-  const memory = photo ? { ...record.memory, photos: [photo, ...record.memory.photos] } : record.memory;
+  const record = useMemoryDraft(id);
+  const { memory } = record;
   const { bottle, product, edition, variant, geometry } = existing ?? {};
   const detail = `#/ampolla/${id}`;
   const form = useRef<HTMLFormElement>(null);
   const label = useLabelReading({
-    form, photo, active: !existing && !camera, bottles: collection?.bottles ?? [],
+    form, photos, active: !existing && !camera, bottles: collection?.bottles ?? [],
     onFill: () => { setDraft(readBottle(new FormData(form.current!))); setChoice(undefined); },
   });
   const matches = draft && collection ? matchingBottles(draft, collection.bottles, label.similar) : undefined;
+
+  function addPhoto(kind: ScanKind, photo?: Photo) {
+    setPhotos((current) => ({ ...current, [kind]: photo }));
+    if (!scanned) unfinished = { ...unfinished, [kind]: photo };
+  }
+
+  function finishScan() {
+    unfinished = {};
+    setScanned(true);
+    setCamera(undefined);
+  }
+
+  function closeCamera() {
+    if (scanned) setCamera(undefined);
+    else if (Object.keys(photos).length) setLeaving(true);
+    else location.hash = '#/inici';
+  }
+
+  async function chooseFile(kind: ScanKind, file: File) {
+    setPreparing(true);
+    setPhotoError('');
+    try { addPhoto(kind, await cleanPhoto(file)); }
+    catch { setPhotoError('Alguna foto no s’ha pogut obrir. Prova un altre fitxer.'); }
+    finally { setPreparing(false); }
+  }
 
   function readBottle(data: FormData): BottleView {
     const variantId = variant?.id ?? `${id}-variant`;
@@ -68,14 +103,15 @@ export function BottleForm({ existing, collection, store, refresh }: {
         volume: field(data, 'volume') ? Number(field(data, 'volume')) : undefined,
         abv: field(data, 'abv') ? Number(field(data, 'abv')) : undefined,
       },
-      bottle: { id, variantId, addedAt: bottle?.addedAt ?? new Date().toISOString(), photo, favorite: bottle?.favorite },
+      bottle: { id, variantId, addedAt: bottle?.addedAt ?? new Date().toISOString(), photo: photos.whole, favorite: bottle?.favorite,
+        labels: photos.front || photos.back ? { front: photos.front, back: photos.back } : undefined },
       geometry,
     };
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || preparing || record.preparing || (!existing && (!photo || camera))) return;
+    if (busy || preparing || record.preparing || !scanned || camera) return;
     const view = readBottle(new FormData(event.currentTarget));
     if (!view.product.name) {
       const input = event.currentTarget.elements.namedItem('name') as HTMLInputElement;
@@ -106,9 +142,10 @@ export function BottleForm({ existing, collection, store, refresh }: {
   }
 
   return <>
-    {camera && <Camera onPhoto={(captured) => { setPhoto(captured); setCamera(false); }}
-      onClose={() => { if (photo) setCamera(false); else location.hash = '#/inici'; }} />}
-    {(existing || photo) && <section className="narrow" hidden={camera}>
+    {camera && <Camera photos={photos} only={camera === 'scan' ? undefined : camera} onPhoto={addPhoto} onDone={finishScan} onClose={closeCamera} />}
+    {leaving && <ConfirmDialog label="Surt" question="Si surts ara, es perdran les fotos que has fet."
+      onConfirm={() => { unfinished = {}; location.hash = '#/inici'; }} onClose={() => setLeaving(false)} />}
+    {scanned && <section className="narrow" hidden={Boolean(camera)}>
       {existing && <BackLink href={detail} />}
       <h1>{existing ? 'Edita l’ampolla' : 'Escaneja'}</h1>
       <form ref={form} className="editor" onSubmit={submit} onInvalid={(event) => {
@@ -136,14 +173,8 @@ export function BottleForm({ existing, collection, store, refresh }: {
             onChange={() => { setChoice(null); setError(''); }} /> Crea una ampolla nova</label>
         </fieldset>}
         <div className="scan-panel">
-          {photo && <PhotoImage photo={photo} alt="Foto frontal de l’ampolla" />}
-          <div className="actions">
-            {existing ? <>
-              <FilePicker onFiles={upload} camera disabled={busy || preparing}><Icon name="camera" size={18} /> Càmera</FilePicker>
-              <FilePicker onFiles={upload} disabled={busy || preparing}><Icon name="image" size={18} /> Galeria</FilePicker>
-              {photo && <button className="button secondary" type="button" disabled={busy || preparing} onClick={() => setPhoto(undefined)}>Treu la foto</button>}
-            </> : <button className="button secondary" type="button" disabled={busy} onClick={() => setCamera(true)}>Torna a fer la foto</button>}
-          </div>
+          {existing ? <EditScanStrip photos={photos} disabled={busy || preparing} onCamera={setCamera} onRemove={(kind) => addPhoto(kind)}
+            onFile={(kind, file) => void chooseFile(kind, file)} /> : <ScanStrip photos={photos} disabled={busy} onSelect={setCamera} />}
           {!existing && <p role="status">{label.message}</p>}
           {preparing && <p role="status">Preparant les fotos…</p>}
           {photoError && <p role="alert">{photoError}</p>}
@@ -170,7 +201,7 @@ export function BottleForm({ existing, collection, store, refresh }: {
             <label><span>Graduació (% vol.){mark('abv')}</span> <input name="abv" type="number" min="0" max="100" step="0.1" defaultValue={variant?.abv} /></label>
           </div>
         </details>
-        {!existing && <><h2>Record</h2><MemoryFields record={record} previewMemory={memory}
+        {!existing && <><h2>Record</h2><MemoryFields record={record}
           bottleLabel={matches?.exact ? bottleName(matches.exact) : draft?.product.name ? bottleName(draft) : 'Record'} busy={busy} compact /></>}
         {error && <p role="alert">{error}</p>}
         <button className="button primary wide" disabled={busy || preparing || record.preparing}>
@@ -191,10 +222,10 @@ export function BottleForm({ existing, collection, store, refresh }: {
   }
 }
 
-function useMemoryDraft(bottleId: string, photos: Photo[], existing?: MemoryEntry, publication?: Publication) {
+function useMemoryDraft(bottleId: string, existing?: MemoryEntry, publication?: Publication) {
   const [memory, setMemory] = useState<Memory>(() => existing ?? {
     id: crypto.randomUUID(), bottleId, title: '', comment: '', date: localDate(),
-    place: { region: '', exact: '' }, photos,
+    place: { region: '', exact: '' }, photos: [],
   });
   const savedSharing = existing?.pending ? existing.pending.sharing : publication?.sharing;
   const [sharing, setSharing] = useState(savedSharing ?? defaultSharing);
@@ -211,7 +242,7 @@ function trimmedMemory(memory: Memory) {
 export function MemoryForm({ view, existing, publication, store, refresh }: {
   view: BottleView; existing?: MemoryEntry; publication?: Publication; store: CollectionStore; refresh: () => Promise<void>;
 }) {
-  const record = useMemoryDraft(view.bottle.id, view.bottle.photo ? [view.bottle.photo] : [], existing, publication);
+  const record = useMemoryDraft(view.bottle.id, existing, publication);
   const { memory, preparing, share, sharing } = record;
   const [editing] = useState<EditTarget | undefined>(() => {
     if (!existing) return;
@@ -243,7 +274,7 @@ export function MemoryForm({ view, existing, publication, store, refresh }: {
     <div className="form-bottle"><span className="mini-bottle"><BottleArt view={view} /></span><strong>{bottleName(view)}</strong></div>
     <form className="editor" onSubmit={submit}>
       <fieldset className="editor" disabled={busy}>
-        <MemoryFields record={record} previewMemory={memory} bottleLabel={bottleName(view)} busy={busy} />
+        <MemoryFields record={record} bottleLabel={bottleName(view)} busy={busy} />
         {error && <p role="alert">{error}</p>}
         <button className="button primary wide" disabled={busy || preparing}>{share ? 'Desa i comparteix' : 'Desa el record'}</button>
       </fieldset>
@@ -251,20 +282,20 @@ export function MemoryForm({ view, existing, publication, store, refresh }: {
   </section>;
 }
 
-function MemoryFields({ record, previewMemory, bottleLabel, busy, compact }: {
-  record: ReturnType<typeof useMemoryDraft>; previewMemory: Memory; bottleLabel: string; busy: boolean; compact?: boolean;
+function MemoryFields({ record, bottleLabel, busy, compact }: {
+  record: ReturnType<typeof useMemoryDraft>; bottleLabel: string; busy: boolean; compact?: boolean;
 }) {
   const { memory, setMemory, sharing, setSharing, share, setShare, preparing, photoError, upload } = record;
-  const preview = projectMemory(previewMemory, sharing.precision);
+  const preview = projectMemory(memory, sharing.precision);
   const photos = <fieldset disabled={busy}>
     <legend>Fotos</legend>
     <div className="photo-edit">
-      {previewMemory.photos.map((photo, index) => <div key={photo.id}>
+      {memory.photos.map((photo, index) => <div key={photo.id}>
         <PhotoImage photo={photo} alt={`Foto del record ${index + 1}`} />
-        {(!compact || index > 0) && <button type="button" className="icon-button" aria-label={`Treu la foto ${index + 1}`}
+        <button type="button" className="icon-button" aria-label={`Treu la foto ${index + 1}`}
           onClick={() => setMemory({ ...memory, photos: memory.photos.filter((item) => item.id !== photo.id) })}>
           <Icon name="close" size={17} />
-        </button>}
+        </button>
       </div>)}
     </div>
     <FilePicker multiple onFiles={upload} disabled={preparing}><Icon name="plus" size={18} /> Afegeix fotos</FilePicker>

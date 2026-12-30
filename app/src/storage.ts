@@ -187,6 +187,13 @@ export class CollectionStore {
         throw new BottleChoiceError();
       }
       if (!selected) writeBottle(transaction, view);
+      else {
+        // A bottle that was already there keeps its pictures and gains the ones it lacked.
+        const { photo, labels } = view.bottle;
+        const own = selected.bottle;
+        const front = own.labels?.front ?? labels?.front, back = own.labels?.back ?? labels?.back;
+        transaction.objectStore('bottles').put({ ...own, photo: own.photo ?? photo, labels: front || back ? { front, back } : undefined });
+      }
       memories.add({
         ...memory, bottleId: selected?.bottle.id ?? view.bottle.id,
         pending: sharing ? { token, sharing } : undefined,

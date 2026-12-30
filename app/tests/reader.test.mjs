@@ -3,6 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { extractFields } from '../src/reader/fields.ts';
 import { findOwned } from '../src/reader/match.ts';
+import { mergeFields } from '../src/reader/merge.ts';
+import { nextScan, visiblePart } from '../src/photos.ts';
 
 const line=(text,height,y,extra) => ({ text,score: .99,x: 200,y,width: text.length*height*.5,height,...extra });
 const values=(lines,known) => Object.fromEntries(Object.entries(extractFields(lines,{ now: 2026,...known })).map(([k,f]) => [k,f.value]));
@@ -55,4 +57,30 @@ test('owned bottle: found by the label text, stranger rejected',() => {
   const read=(...texts) => ({ lines: texts.map((text,i) => line(text,40,100*i)) });
   assert.deepEqual(findOwned(read('LES TRES PEDRES','2019'),[bottle]),[bottle]);
   assert.deepEqual(findOwned(read('MONTE CLARO','2019'),[bottle]),[]);
+});
+
+test('front names the bottle; back only completes, and a contradiction is left to check',() => {
+  const field = (value) => ({ value, confidence: .9, review: false });
+  const front = { name: field('Mas Fictici'), vintage: field('2019') };
+  const back = { name: field('Consumiu amb moderació'), producer: field('Importador'), vintage: field('2018'), abv: field(13.5), category: field('wine') };
+  assert.deepEqual(mergeFields(front, back),
+    { name: field('Mas Fictici'), vintage: { ...field('2019'), review: true }, abv: field(13.5), category: field('wine') });
+  assert.equal(mergeFields(front, { vintage: field('2019') }).vintage.review, false);
+  assert.deepEqual(mergeFields(front), front);
+  assert.deepEqual(mergeFields(undefined, { name: field('X') }), {});
+});
+
+test('scan order: front, back, whole; only the back may be skipped',() => {
+  assert.equal(nextScan({}), 'front');
+  assert.equal(nextScan({ front: 1 }), 'back');
+  assert.equal(nextScan({ front: 1 }, true), 'whole');
+  assert.equal(nextScan({ back: 1, whole: 1 }, true), 'front');
+  assert.equal(nextScan({ front: 1, whole: 1 }, true), undefined);
+});
+
+test('the photo is what the screen shows',() => {
+  const box = { left: 0, top: 60, width: 400, height: 600, right: 400, bottom: 660 };
+  // A wide frame loses its sides on an upright screen.
+  assert.deepEqual(visiblePart({ width: 1920, height: 1200 }, box, box), { x: 560, y: 0, width: 800, height: 1200 });
+  assert.deepEqual(visiblePart({ width: 1920, height: 1200 }, box, { left: 0, top: 160, right: 400, bottom: 460 }), { x: 560, y: 200, width: 800, height: 600 });
 });

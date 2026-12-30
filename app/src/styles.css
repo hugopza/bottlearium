@@ -182,20 +182,50 @@ body:has(.cellar-3d) :is(.site-header, .site-nav, .page-title) { display: none; 
 .cellar-actions .actions { flex: none; flex-wrap: nowrap; gap: 6px; }
 
 .scan-panel { margin-bottom: 20px; }
-.scan-panel > img { width: 100%; height: 240px; object-fit: contain; border-radius: 18px; background: var(--field); }
-.scan-panel .actions { justify-content: center; margin-top: 10px; }
-.scan-panel p { margin-top: 8px; text-align: center; font-size: .88rem; color: var(--muted); }
+.scan-panel p { margin-top: 10px; text-align: center; font-size: .88rem; color: var(--muted); }
 .scan-panel p:empty { display: none; }
-dialog.camera { inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: #111; overflow: hidden; }
-.camera video { width: 100%; height: 100%; object-fit: cover; }
-.camera .camera-close { position: absolute; top: max(16px, env(safe-area-inset-top)); right: 16px; }
-.camera-shutter {
-  position: absolute; bottom: calc(28px + env(safe-area-inset-bottom)); left: 50%; width: 74px; height: 74px; margin-left: -37px;
-  border: 4px solid #fff; border-radius: 50%; background: #fff content-box; padding: 4px; box-shadow: 0 0 0 1px #0003;
-}
-.camera-hint { position: absolute; inset: auto 24px calc(max(28px, env(safe-area-inset-bottom)) + 96px); margin: 0; color: #fff; font-size: 15px; text-align: center; text-wrap: balance; text-shadow: 0 1px 8px #000a; pointer-events: none; }
+.scan-strip { display: flex; justify-content: center; gap: 14px; }
+.scan-strip button { display: grid; justify-items: center; gap: 6px; padding: 0; border: 0; background: none; }
+.scan-strip button:active { opacity: .6; }
+.scan-strip button:disabled { opacity: 1; cursor: default; }
+.scan-strip small { font-size: .8rem; }
+.scan-thumb { display: grid; place-items: center; width: 88px; height: 112px; overflow: hidden; border-radius: 16px; background: var(--field); }
+.scan-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.scan-thumb i { width: 46%; height: 40%; border: 1.5px dashed currentColor; border-radius: 4px; opacity: .5; }
+.scan-thumb.whole i { width: 24%; height: 66%; border-radius: 40% 40% 4px 4px / 30% 30% 4px 4px; }
+
+/* The camera: a black room, the picture in the middle and everything to touch below. */
+dialog.camera { inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; color: #fff; background: #000; overflow: hidden; }
+dialog.camera[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.camera header { position: relative; display: grid; place-items: center; min-height: 60px; padding: env(safe-area-inset-top) 64px 0; }
+.camera header p { font-size: 1rem; font-weight: 600; text-align: center; text-wrap: balance; }
+.camera header .glass-button { position: absolute; right: 14px; bottom: 11px; background: #ffffff26; }
+.finder { position: relative; display: grid; place-items: center; overflow: hidden; }
+.finder video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.finder [role="alert"] { padding: 24px; color: #fff; text-align: center; }
+.guide { position: relative; pointer-events: none; }
+.guide.label { height: min(68%, 108vw); aspect-ratio: .8; max-width: 86%; border: 1.5px solid #fffd; border-radius: 26px; box-shadow: 0 0 0 100vmax #0005; }
+.guide.bottle { height: 90%; }
+.guide svg { display: block; height: 100%; overflow: visible; fill: none; stroke: #fffc; stroke-width: 1.5; filter: drop-shadow(0 0 3px #0008); }
+.guide svg path { vector-effect: non-scaling-stroke; }
+.blink { position: absolute; inset: 0; background: #000; opacity: 0; animation: blink .28s ease-out; pointer-events: none; }
+@keyframes blink { from { opacity: .95; } }
+.camera footer { display: grid; gap: 12px; padding: 14px 16px calc(22px + env(safe-area-inset-bottom)); }
+.camera .scan-strip { gap: 10px; }
+.camera .scan-strip button { min-width: 56px; gap: 4px; color: #ffffffa6; }
+.camera .scan-strip [aria-current] { color: #fff; }
+.camera .scan-strip small { font-size: .7rem; color: inherit; }
+.camera .scan-thumb { width: 40px; height: 50px; border-radius: 9px; background: #ffffff1f; }
+.camera [aria-current] .scan-thumb { box-shadow: 0 0 0 2px #000, 0 0 0 3.5px #fff; }
+.camera .scan-thumb:has(img) { animation: land .3s cubic-bezier(.2, .9, .3, 1.3); }
+@keyframes land { from { transform: scale(1.7); opacity: 0; } }
+.camera-controls { position: relative; display: grid; place-items: center; }
+.camera-shutter { width: 72px; height: 72px; padding: 4px; border: 4px solid #fff; border-radius: 50%; background: #fff content-box; transition: padding .12s; }
 .camera-shutter:active { padding: 8px; }
-.camera-shutter:focus-visible { outline-color: #fff; }
+dialog.camera:focus-visible { outline: 0; }
+.camera footer[hidden] { display: none; }
+.camera :focus-visible { outline-color: #fff; }
+.camera-skip { position: absolute; right: 0; min-width: 72px; min-height: 44px; border: 0; border-radius: 22px; background: none; color: #fff; font-size: 1rem; }
 .editor { display: grid; gap: 14px; }
 .editor .scan-panel { margin-bottom: 0; }
 .editor-details { border-block: 1px solid var(--line); padding-block: 2px; }

@@ -1,42 +1,57 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { isExampleBottle } from './examples.ts';
-import type { BottleView, Photo } from './model.ts';
+import type { BottleView } from './model.ts';
+import { scanTitles } from './photos.ts';
+import type { ScanPhotos } from './photos.ts';
 import { findOwned, readLabel } from './reader/index.ts';
 import type { Quality, Reading } from './reader/index.ts';
+import { mergeFields } from './reader/merge.ts';
 
-const reading = 'Llegint l’etiqueta…';
-const unread = 'No s’ha pogut llegir l’etiqueta.';
+const sides = ['front', 'back'] as const;
+const reading = { front: 'Llegint l’etiqueta de davant…', back: 'Llegint l’etiqueta de darrere…' };
+const unread = 'no s’ha pogut llegir.';
 const warnings: Record<NonNullable<Quality['reason']>, string> = {
-  dark: 'La foto és fosca.',
-  blurry: 'La foto ha sortit moguda.',
-  far: 'L’ampolla es veu lluny.',
+  dark: 'la foto és fosca.',
+  blurry: 'la foto ha sortit moguda.',
+  far: 'es veu lluny.',
   'no-text': unread,
 };
 
-// Reads the photo in the background and fills the fields of `form` that are empty and that the user has not edited.
-export function useLabelReading({ form, photo, active, bottles, onFill }: {
-  form: RefObject<HTMLFormElement | null>; photo?: Photo; active: boolean; bottles: BottleView[]; onFill: () => void;
+// Reads the labels in the background, first the front and then the back, and fills the fields of `form` that are empty
+// and that the user has not edited.
+export function useLabelReading({ form, photos, active, bottles, onFill }: {
+  form: RefObject<HTMLFormElement | null>; photos: ScanPhotos; active: boolean; bottles: BottleView[]; onFill: () => void;
 }) {
   const [message, setMessage] = useState('');
   const [review, setReview] = useState<ReadonlySet<string>>(new Set<string>());
   const [similar, setSimilar] = useState<string[]>([]);
   const touched = useRef(new Set<string>());
   const filled = useRef(new Map<string, string>());
-  const current = useRef<string>(undefined);
-  const done = useRef<string>(undefined);
+  /** By photo, so taking one again does not read the other. null: it could not be read. */
+  const readings = useRef(new Map<string, Reading | null>());
   const controller = useRef<AbortController>(undefined);
+
+  const readingOf = (side: typeof sides[number]) => readings.current.get(photos[side]?.id ?? '');
 
   function control(name: string) {
     return form.current?.elements.namedItem(name) as HTMLInputElement | HTMLSelectElement | null | undefined;
   }
 
-  function fill({ fields, lines }: Reading, owned: BottleView[]) {
+  // Leaves in the form what both labels say now, and never what the user typed.
+  function fill(owned: BottleView[]) {
+    const front = readingOf('front');
+    const fields: Record<string, { value: unknown; review: boolean }> = mergeFields(front?.fields, readingOf('back')?.fields);
     const marks = new Set<string>();
-    for (const [name, field] of Object.entries(fields)) {
+    let changed = false;
+    for (const name of new Set([...filled.current.keys(), ...Object.keys(fields)])) {
       const input = control(name);
-      if (!input || input.value || touched.current.has(name)) continue;
-      input.value = String(field.value);
+      if (!input || touched.current.has(name) || input.value !== (filled.current.get(name) ?? '')) continue;
+      const field = fields[name];
+      const before = input.value;
+      input.value = field ? String(field.value) : '';
+      if (input.value !== before) changed = true;
+      if (!field) { filled.current.delete(name); continue; }
       input.setCustomValidity('');
       filled.current.set(name, input.value);
       if (field.review) marks.add(name);
@@ -44,48 +59,44 @@ export function useLabelReading({ form, photo, active, bottles, onFill }: {
       if (details && input.value) details.open = true;
     }
     setReview(marks);
-    setSimilar(findOwned({ lines }, owned).map(({ bottle }) => bottle.id));
+    setSimilar(front ? findOwned(front, owned).map(({ bottle }) => bottle.id) : []);
+    if (changed) onFill();
   }
 
   useEffect(() => {
-    if (!active || !photo || done.current === photo.id) return;
-    // A new photo discards what the previous one filled, never what the user typed.
-    if (current.current !== photo.id) {
-      for (const [name, value] of filled.current) {
-        const input = control(name);
-        if (input && input.value === value && !touched.current.has(name)) input.value = '';
-      }
-      filled.current.clear();
-      current.current = photo.id;
-      setReview(new Set());
-      setSimilar([]);
-      onFill();
-    }
+    if (!active) return;
     const abort = new AbortController();
     controller.current = abort;
     const owned = bottles.filter(({ bottle }) => !isExampleBottle(bottle.id));
-    setMessage(reading);
-    readLabel(photo.blob, {
-      signal: abort.signal,
-      knownNames: [...new Set(owned.map(({ product }) => product.name))],
-      knownProducers: [...new Set(owned.flatMap(({ product }) => product.producer ?? []))],
-    }).then((result) => {
-      if (abort.signal.aborted) return;
-      done.current = photo.id;
-      fill(result, owned);
-      setMessage(result.quality.reason ? warnings[result.quality.reason] : '');
-      onFill();
-    }).catch(() => {
-      if (abort.signal.aborted) return;
-      done.current = photo.id;
-      setMessage(unread);
-    });
+    async function read() {
+      fill(owned);
+      for (const side of sides) {
+        const photo = photos[side];
+        if (!photo || readings.current.has(photo.id)) continue;
+        setMessage(reading[side]);
+        const result = await readLabel(photo.blob, {
+          signal: abort.signal,
+          knownNames: [...new Set(owned.map(({ product }) => product.name))],
+          knownProducers: [...new Set(owned.flatMap(({ product }) => product.producer ?? []))],
+        }).catch(() => null);
+        if (abort.signal.aborted) return;
+        readings.current.set(photo.id, result);
+        fill(owned);
+      }
+      setMessage(sides.flatMap((side) => {
+        if (!photos[side]) return [];
+        const result = readingOf(side);
+        const problem = result ? result.quality.reason && warnings[result.quality.reason] : unread;
+        return problem ? [`${scanTitles[side].full}: ${problem}`] : [];
+      }).join(' '));
+    }
+    void read();
     return () => abort.abort();
-  }, [active, photo?.id]);
+  }, [active, photos.front?.id, photos.back?.id]);
 
   function cancel() {
     controller.current?.abort();
-    setMessage((value) => value === reading ? '' : value);
+    setMessage((value) => Object.values(reading).includes(value) ? '' : value);
   }
 
   function touch(name: string) {
