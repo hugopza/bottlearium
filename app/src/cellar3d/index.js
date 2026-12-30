@@ -8,7 +8,7 @@ import { bottleMaterials, labelMaterial, buildBottles, freeBottles, studioScene 
 import { place, baysFor } from './placement.js'
 import { safe, route, along, length } from './nav.js'
 
-const EYE = 1.55, EXPOSURE = .7
+const EYE = 1.55, EXPOSURE = .7, PIXELS = 1.6e6                      // most pixels drawn, whatever the screen
 const lum = 'vec3( .2126, .7152, .0722 )'
 const V = (x, y, z) => new THREE.Vector3(x, z, -y)                    // cellar metres -> three
 
@@ -42,9 +42,16 @@ export async function createCellar(container, options = {}) {
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, 1, .04, 60); camera.rotation.order = 'YXZ'
 
   // ---- assets
-  const T = new THREE.TextureLoader(), aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy())
+  // Pictures stay in memory compressed: each one is decoded, uploaded and let go, also when a lost context is rebuilt.
+  const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy()), pictures = []
+  async function upload([t, blob]) {
+    const image = await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); if (dead) return image.close()
+    t.image = image; t.needsUpdate = true; renderer.initTexture(t); image.close()
+  }
+  const uploadAll = async () => { for (const p of pictures) await upload(p) }
   const tex = async (url, srgb, repeat) => {
-    const t = keep(await T.loadAsync(BASE + url)); t.flipY = false
+    const r = await fetch(BASE + url, { signal }); if (!r.ok) throw new Error(url + ' ' + r.status)
+    const t = keep(new THREE.Texture()); t.flipY = false; pictures.push([t, await r.blob()])
     if (srgb) t.colorSpace = THREE.SRGBColorSpace
     if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repeat, repeat); t.offset.y = 1 - repeat; t.anisotropy = aniso }
     return t
@@ -55,16 +62,19 @@ export async function createCellar(container, options = {}) {
   const [layout, gltf, hdr, light, wall, vault, floor, wood, picture, ...maps] = await Promise.all([
     json('cellar/layout.json'), new GLTFLoader().loadAsync(BASE + 'cellar/cellar.glb'), new HDRLoader().loadAsync(BASE + 'cellar/env.hdr'), json('cellar/light.json'),
     surface('wall', .5), surface('vault', 1), surface('floor', .5), surface('wood', 1), tex('tex/picture.webp', true),
-    ...pieces.map(n => tex(`cellar/${n}.webp`, true)),
+    ...pieces.map(n => tex(`cellar/${n}.webp`, true).then(t => { t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; return t })),
   ])
   // kept to rebuild the reflections if the browser drops the WebGL context
   keep(hdr).mapping = THREE.EquirectangularReflectionMapping
-  let envs = []
-  function reflections() {
-    const pmrem = new THREE.PMREMGenerator(renderer); envs.forEach(e => { e.dispose(); trash.delete(e) })
-    envs = [keep(pmrem.fromEquirectangular(hdr))]; scene.environment = envs[0].texture
-    const room = studioScene(); envs.push(keep(pmrem.fromScene(room, 0, .1, 50, { size: 256 }))); studio.environment = envs[1].texture
+  let envs = []                                                       // [cellar, studio]; the studio is made on the first inspection
+  function studioLight() {
+    const pmrem = new THREE.PMREMGenerator(renderer), room = studioScene(); envs[1] = keep(pmrem.fromScene(room, 0, .1, 50, { size: 256 })); studio.environment = envs[1].texture
     room.traverse(o => { o.geometry?.dispose(); o.material?.dispose() }); pmrem.dispose()
+  }
+  function reflections() {
+    const pmrem = new THREE.PMREMGenerator(renderer), again = envs.length > 1; envs.forEach(e => { e.dispose(); trash.delete(e) })
+    envs = [keep(pmrem.fromEquirectangular(hdr))]; scene.environment = envs[0].texture; hdr.dispose(); pmrem.dispose()
+    if (again) studioLight()
   }
   scene.environmentRotation.y = Math.PI / 2                           // Blender panoramas look along +Y at their centre
 
@@ -113,7 +123,7 @@ export async function createCellar(container, options = {}) {
   })
 
   // ---- bottles
-  const canvasTexture = c => { const t = keep(new THREE.CanvasTexture(c)); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = aniso; return t }
+  const canvasTexture = c => { const t = keep(new THREE.CanvasTexture(c)); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = aniso; renderer.initTexture(t); c.width = c.height = 0; return t }   // the canvas is let go once uploaded
   const rackMats = bottleMaterials(false), studioMats = bottleMaterials(true); for (const m of [...Object.values(rackMats), ...Object.values(studioMats)]) keep(m)
   const blob = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'), g = x.createRadialGradient(32, 32, 6, 32, 32, 32); g.addColorStop(0, '#000e'); g.addColorStop(.55, '#0008'); g.addColorStop(1, '#0000'); x.fillStyle = g; x.fillRect(0, 0, 64, 64); return keep(new THREE.CanvasTexture(c)) })()
   const blobMat = keep(new THREE.MeshBasicMaterial({ map: blob, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }))
@@ -136,7 +146,7 @@ export async function createCellar(container, options = {}) {
     }
   }
   function paintLabels() {
-    const { canvas: c, cols } = atlas(bottles.map(b => b.src), pictureOf, Math.min(4096, renderer.capabilities.maxTextureSize))
+    const { canvas: c, cols } = atlas(bottles.map(b => b.src), pictureOf)
     const old = label; label = keep(labelMaterial(canvasTexture(c), cols, false))
     group?.traverse(o => { if (o.material === old) o.material = label })
     if (old) drop(old.map, old); invalidate()
@@ -272,7 +282,8 @@ export async function createCellar(container, options = {}) {
   let inspect = null
   function openInspector(b, angle = 0) {
     freeInspector()
-    const c = document.createElement('canvas'); c.width = c.height = 1024; drawLabel(c.getContext('2d'), b.src, 0, 0, 1024, pictureOf(b.src))
+    if (!envs[1]) studioLight()
+    const c = document.createElement('canvas'); c.width = c.height = 1024; drawLabel(c.getContext('2d', { willReadFrequently: true }), b.src, 0, 0, 1024, pictureOf(b.src))
     const mat = labelMaterial(canvasTexture(c), 1, true), g = buildBottles([{ l: b.l, m: new THREE.Matrix4() }], studioMats, mat, 96)
     const sh = new THREE.Mesh(blobGeo, blobMat.clone()); sh.material.opacity = .38; sh.scale.set(b.f.r * 3.1, 1, b.f.r * 2.7); sh.position.y = -.0005
     studio.add(sh, g); inspect = { b, g, sh, mat, h: b.f.h, angle }; invalidate()
@@ -292,7 +303,7 @@ export async function createCellar(container, options = {}) {
   }
   function resize() {
     const w = container.clientWidth, h = container.clientHeight; if (!w || !h) return
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setSize(w, h, false)
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2, Math.sqrt(PIXELS / (w * h)))); renderer.setSize(w, h, false)
     camera.aspect = w / h; camera.fov = w < h ? 76 : 56; camera.updateProjectionMatrix(); if (!arrived) entrance(); cancelAnimationFrame(raf); raf = 0; frame(performance.now())
   }
   function draw() {
@@ -313,8 +324,9 @@ export async function createCellar(container, options = {}) {
   }
   listen(document, 'visibilitychange', () => { last = performance.now(); invalidate() })
   listen(canvas, 'webglcontextlost', e => { e.preventDefault(); lost = true; options.onContext?.('lost') })
-  listen(canvas, 'webglcontextrestored', () => { lost = false; reflections(); invalidate(); options.onContext?.('restored') })
+  listen(canvas, 'webglcontextrestored', async () => { await uploadAll(); if (dead || renderer.getContext().isContextLost()) return; lost = false; reflections(); paintLabels(); if (inspect) openInspector(inspect.b, inspect.angle); invalidate(); options.onContext?.('restored') })
 
+  await uploadAll()
   reflections(); update(options.bottles ?? [])
   const size = new ResizeObserver(resize); size.observe(container); keep({ dispose: () => size.disconnect() }); resize()
   return {

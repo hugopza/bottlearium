@@ -6,13 +6,16 @@ import sys, os, random
 import cv2, numpy as np
 src, dst = sys.argv[1:3]; os.makedirs(dst, exist_ok=True)
 rd = lambda n: cv2.imread(f"{src}/{n}.jpg").astype("float32")/255
-def wr(n, im, q=82): cv2.imwrite(f"{dst}/{n}.webp", (np.clip(im,0,1)*255+.5).astype("uint8"), [cv2.IMWRITE_WEBP_QUALITY, q])
+def wr(n, im, q=82, size=None):                              # size: (width, height) when the full detail does not show
+    if size: im = cv2.resize(im, size, interpolation=cv2.INTER_AREA)
+    cv2.imwrite(f"{dst}/{n}.webp", (np.clip(im,0,1)*255+.5).astype("uint8"), [cv2.IMWRITE_WEBP_QUALITY, q])
 
-for k, m in (("c","diff"),("n","nor_gl"),("r","arm")): wr("wall_"+k, rd(f"white_sandstone_blocks_02_{m}_1k"), 84)
+HALF = (512, 512)
+for k, m in (("c","diff"),("n","nor_gl"),("r","arm")): wr("wall_"+k, rd(f"white_sandstone_blocks_02_{m}_1k"), 84, HALF if k == "r" else None)
 
 d = rd("dark_wood_diff_1k"); g = cv2.cvtColor(d, cv2.COLOR_BGR2GRAY); g = (g-g.mean())/g.std()
 wr("wood_c", np.clip(.30+.042*g, .08, .6)[...,None]*np.array([.62,.80,1.10], "float32"))   # BGR walnut
-wr("wood_n", rd("dark_wood_nor_gl_1k"), 84); wr("wood_r", rd("dark_wood_arm_1k"))
+wr("wood_n", rd("dark_wood_nor_gl_1k"), 88, HALF); wr("wood_r", rd("dark_wood_arm_1k"), 82, HALF)
 
 rng = random.Random(11); N = 16; S = 1024                    # 16 cells of 12.5 cm
 def layout():
@@ -50,7 +53,7 @@ for x,y,w,h in st:
 pad = lambda A: np.pad(A,1,mode="wrap"); h = pad(H)*5
 nx, ny = -(h[1:-1,2:]-h[1:-1,:-2])/2, (h[2:,1:-1]-h[:-2,1:-1])/2
 v = on[...,::-1]*2-1; v[...,0] += nx; v[...,1] += ny; v /= np.linalg.norm(v,axis=2,keepdims=True)
-wr("floor_c", oc, 84); wr("floor_n", (v*.5+.5)[...,::-1], 86); wr("floor_r", orr)
+wr("floor_c", oc, 84); wr("floor_n", (v*.5+.5)[...,::-1], 88, HALF); wr("floor_r", orr, 82, HALF)
 
 # vault: 6 x 3.4 m of long dressed blocks with thin joints, so the ceiling never repeats in a small cellar
 BLOCKS = ((10,14,128,36),(148,12,268,34),(100,56,186,84),(204,56,308,84),(324,56,436,86),(58,104,132,130),(134,152,280,186),(300,156,428,186),(108,206,180,240),(196,206,300,240),
@@ -79,7 +82,7 @@ for y0,y1 in zip(rows, rows[1:]):
         oc[iy,ix] = oc[iy,ix]*(1-a)+c*a; on[iy,ix] = on[iy,ix]*(1-a)+n*a; orr[iy,ix] = orr[iy,ix]*(1-a)+r*a; H[iy,ix] = np.clip(e/5,0,1)
 wear = cv2.GaussianBlur(np.random.default_rng(5).normal(size=(VH,VW)).astype("float32"),(0,0),60); oc *= (1+wear/wear.std()*.05)[...,None]
 h = np.pad(H,1,mode="wrap")*1.6; v = on[...,::-1]*2-1; v[...,0] -= (h[1:-1,2:]-h[1:-1,:-2])/2; v[...,1] += (h[2:,1:-1]-h[:-2,1:-1])/2; v /= np.linalg.norm(v,axis=2,keepdims=True)
-wr("vault_c", oc, 78); wr("vault_n", (v*.5+.5)[...,::-1], 78); wr("vault_r", cv2.resize(orr,(1024,512)), 75)
+wr("vault_c", oc, 78); wr("vault_n", (v*.5+.5)[...,::-1], 86, (1024,512)); wr("vault_r", orr, 80, (512,256))
 
 W, Ht = 384, 256; r = np.random.default_rng(3); im = np.zeros((Ht,W,3),"float32"); yy = np.linspace(0,1,Ht)[:,None,None]
 im[:] = np.array([.66,.76,.82])*(1-yy)+np.array([.72,.84,.92])*yy

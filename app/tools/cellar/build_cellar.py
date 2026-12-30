@@ -181,6 +181,7 @@ def arch_wall(m, y, R=.74, H=1.35, thick=.35):
         if i == 0: return (-W, 0)
         if i == N+2: return (W, 0)
         return arch((i-1)/N)
+    ln = 0; total = 2*H+sum(math.dist(hole(i),hole(i+1)) for i in range(1,N+1))      # courses rise from the floor on both sides
     for i in range(N+2):
         h0,h1,o0,o1 = hole(i),hole(i+1),outer(i),outer(i+1)
         for yy, flip in ((y,False),(y+thick,True)):
@@ -188,31 +189,35 @@ def arch_wall(m, y, R=.74, H=1.35, thick=.35):
             if flip: p.reverse()
             m.quad(p, [(q[0],q[2]) for q in p], "wall")
         p = [(h0[0],y,h0[1]),(h1[0],y,h1[1]),(h1[0],y+thick,h1[1]),(h0[0],y+thick,h0[1])]
-        ln = i*.12; p.reverse()
-        m.quad(p, [(thick,ln),(thick,ln+.12),(0,ln+.12),(0,ln)], "wall", True)
+        a, ln = ln, ln+math.dist(h0,h1); p.reverse(); a, b = (a, ln) if i <= N/2 else (total-a, total-ln)
+        m.quad(p, [(thick,a),(thick,b),(0,b),(0,a)], "wall", True)
     m.quad([(-R,y,0),(R,y,0),(R,y+thick,0),(-R,y+thick,0)], [(-R,y),(R,y),(R,y+thick),(-R,y+thick)], "floor")
-STONES = ((.52,1.12,1.27,1.39), (.80,1.12,1.44,1.54), (1.22,1.70,1.27,1.39), (.60,1.04,1.64,1.78), (.42,.96,1.86,1.98))  # single blocks in the wall photo (u0,u1,v0,v1)
+STONES = [(a/512, b/512, 2-d/512, 2-c/512) for a,b,c,d in ((262,588,298,390),(608,884,298,390),(396,568,406,502),(588,806,408,502),(214,378,406,500),
+    (186,394,99,186),(412,638,98,184),(656,900,96,180),(562,788,194,278))]      # single blocks in the 2 m wall photo, from pixels: u0,u1,v0,v1
 def arch_trim(m, y, R=.74, H=1.35, d=.035):
     rng = random.Random(5); g = .0005; rings = []
     zs = [0,.3,.62,.93,1.2,H]
     for sx in (-1,1):
         for i,(a,b) in enumerate(zip(zs,zs[1:])):
-            w = (.27,.18)[i%2]; rings.append([(sx*R,a+g),(sx*(R+w),a+g),(sx*(R+w),b-g),(sx*R,b-g)][::sx])
+            w = (.27,.18)[i%2]; rings.append(([(sx*R,a+g),(sx*(R+w),a+g),(sx*(R+w),b-g),(sx*R,b-g)][::sx], 0))
     n = 15
     for i in range(n):
         a, b = math.pi*(i+1)/n-.0005, math.pi*i/n+.0005; w = .22
-        rings.append([(-r*math.cos(t), H+r*math.sin(t)) for r,t in ((R,b),(R,(a+b)/2),(R,a),(R+w,a),(R+w,(a+b)/2),(R+w,b))])
-    for P in rings:
-        u0,u1,v0,v1 = rng.choice(STONES); u = rng.uniform(u0+.02, max(u0+.021,u1-.25)); vm = (v0+v1)/2; k = (v1-v0)*.8/.3
-        cx = sum(p[0] for p in P)/len(P); cz = sum(p[1] for p in P)/len(P)
-        uvf = lambda x,z: (u+.12+(x-cx)*.6, vm+(z-cz)*k)
+        rings.append(([(-r*math.cos(t), H+r*math.sin(t)) for r,t in ((R,b),(R,(a+b)/2),(R,a),(R+w,a),(R+w,(a+b)/2),(R+w,b))], math.pi-(a+b)/2))
+    for P, turn in rings:                                    # each stone shows one block of the photo, never stretched; voussoirs along their radius
+        cx = sum(p[0] for p in P)/len(P); cz = sum(p[1] for p in P)/len(P); c, n_ = math.cos(turn), math.sin(turn)
+        loc = lambda x,z: ((x-cx)*c+(z-cz)*n_, (z-cz)*c-(x-cx)*n_)
+        eu, ev = (max(abs(loc(*p)[k]) for p in P) for k in (0,1)); u0,u1,v0,v1 = rng.choice(STONES); k = min(1, (u1-u0)/2/eu, (v1-v0)/2/ev)
+        um = rng.uniform(u0+eu*k, u1-eu*k); vm = (v0+v1)/2
+        def uvf(x, z, deep=0):                               # deep: metres behind the face, folded back into the block
+            a, b = loc(x,z); f = 1-deep/math.hypot(a,b); return (um+a*f*k, vm+b*f*k)
         fr = lambda x,z,s=1.: (cx+(x-cx)*s, cz+(z-cz)*s)
         quads = [(0,1,4,5),(1,2,3,4)] if len(P) == 6 else [(0,1,2,3)]
-        for q in quads: m.quad([(fr(*P[i],.955)[0],y-d,fr(*P[i],.955)[1]) for i in q], [uvf(*P[i]) for i in q], "wall")
+        for q in quads: m.quad([(fr(*P[i],.955)[0],y-d,fr(*P[i],.955)[1]) for i in q], [uvf(*fr(*P[i],.955)) for i in q], "wall")
         for i in range(len(P)):                              # bevel and side
             A, Bq = P[i], P[(i+1)%len(P)]; a1, b1 = fr(*A,.955), fr(*Bq,.955)
-            m.quad([(A[0],y-d+.009,A[1]),(Bq[0],y-d+.009,Bq[1]),(b1[0],y-d,b1[1]),(a1[0],y-d,a1[1])], [uvf(*A),uvf(*Bq),uvf(*Bq),uvf(*A)], "wall")
-            m.quad([(A[0],y,A[1]),(Bq[0],y,Bq[1]),(Bq[0],y-d+.009,Bq[1]),(A[0],y-d+.009,A[1])], [uvf(*A),uvf(*Bq),uvf(*Bq),uvf(*A)], "wall")
+            m.quad([(A[0],y-d+.009,A[1]),(Bq[0],y-d+.009,Bq[1]),(b1[0],y-d,b1[1]),(a1[0],y-d,a1[1])], [uvf(*A),uvf(*Bq),uvf(*b1),uvf(*a1)], "wall")
+            m.quad([(A[0],y,A[1]),(Bq[0],y,Bq[1]),(Bq[0],y-d+.009,Bq[1]),(A[0],y-d+.009,A[1])], [uvf(*A,d),uvf(*Bq,d),uvf(*Bq),uvf(*A)], "wall")
 def end_wall(m, y, flip):
     N = 24; pts = [(-W,0)]+[arch(i/N) for i in range(N+1)]+[(W,0),(-W,0)]
     for i in range(len(pts)-1):

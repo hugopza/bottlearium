@@ -42,9 +42,9 @@ export function drawLabel(c, b, x, y, S, image) {
   c.restore()
 }
 // One texture for every label in view; cells shrink as the collection grows.
-export function atlas(list, pictureOf, max = 4096) {
-  const cols = Math.max(1, Math.ceil(Math.sqrt(list.length))), S = Math.min(512, Math.floor((list.length > 64 ? max : 2048) / cols))
+export function atlas(list, pictureOf, max = 2048) {
+  const cols = Math.max(1, Math.ceil(Math.sqrt(list.length))), S = Math.min(256, Math.floor(max / cols))
   const cv = document.createElement('canvas'); cv.width = cv.height = cols * S
-  const c = cv.getContext('2d'); list.forEach((b, i) => drawLabel(c, b, i % cols * S, Math.floor(i / cols) * S, S, pictureOf(b)))
+  const c = cv.getContext('2d', { willReadFrequently: true }); list.forEach((b, i) => drawLabel(c, b, i % cols * S, Math.floor(i / cols) * S, S, pictureOf(b)))
   return { canvas: cv, cols }
 }
