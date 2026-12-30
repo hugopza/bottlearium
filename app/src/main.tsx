@@ -24,8 +24,8 @@ function Page({ path, data, store, refresh }: {
 }) {
   const [section, id, action, step] = path.split('/');
   if (section === 'inici' && !id) return <Home {...data} />;
-  if (section === 'vinoteca' && ((!id || id === 'llista') && !action || id === 'ampolla' && action && !step)) {
-    return <Cellar bottles={data.bottles} show3D={id !== 'llista'} initialBottleId={action} />;
+  if (section === 'vinoteca' && (!id || id === '3d') && !step) {
+    return <Cellar key={action} bottles={data.bottles} show3D={id === '3d'} initialBottleId={action} />;
   }
   if (section === 'escaneja' && !id) return <BottleForm collection={data} store={store} refresh={refresh} />;
   if (section === 'perfil' && !id) return <Profile {...data} />;

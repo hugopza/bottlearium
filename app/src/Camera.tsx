@@ -127,9 +127,7 @@ export function Camera({ onPhoto, onClose }: {
     close();
   }}>
     <video ref={video} autoPlay playsInline muted onPlaying={(event) => setReady(Boolean(event.currentTarget.srcObject))} />
-    <button type="button" className="button secondary camera-close" onClick={close}>
-      <Icon name="close" size={18} /> Tanca
-    </button>
+    <button type="button" className="glass-button camera-close" aria-label="Tanca" onClick={close}><Icon name="close" size={18} /></button>
     <button type="button" className="camera-shutter" aria-label="Fes la foto" disabled={!ready} onClick={() => void takePhoto()} />
   </dialog>;
 }

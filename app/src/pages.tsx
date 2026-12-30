@@ -27,14 +27,17 @@ export function Cellar({ bottles, show3D, initialBottleId }: { bottles: BottleVi
   return <section>
     <div className="page-title"><h1>Vinoteca</h1>
       <div className="segmented" aria-label="Vista de la vinoteca">
-        <a href="#/vinoteca/llista" aria-current={!show3D ? 'page' : undefined}>Llista</a>
-        <a href="#/vinoteca" aria-current={show3D ? 'page' : undefined}>3D</a>
+        <a href="#/vinoteca" aria-current={!show3D ? 'page' : undefined}>Llista</a>
+        <a href="#/vinoteca/3d" aria-current={show3D ? 'page' : undefined}>3D</a>
       </div>
     </div>
     {show3D ? <Suspense fallback={<div className="cellar-3d"><p role="status">Carregant la vista 3D…</p></div>}>
       <Cellar3D bottles={bottles} selectedBottleId={selected} onSelect={setSelected}
-        onOpenBottle={(id) => { location.hash = `#/ampolla/${id}`; }}
-        onShowList={() => { location.hash = '#/vinoteca/llista'; }} />
+        onOpenBottle={(id) => {
+          history.replaceState(null, '', `#/vinoteca/3d/${id}`); // Going back returns to this bottle.
+          location.hash = `#/ampolla/${id}`;
+        }}
+        onShowList={() => { location.hash = '#/vinoteca'; }} />
     </Suspense> : <>
       <label className="search"><Icon name="search" size={20} /><span className="sr-only">Cerca una ampolla</span>
         <input type="search" placeholder="Cerca una ampolla" value={query} onChange={(event) => setQuery(event.target.value)} />
@@ -122,12 +125,12 @@ export function Profile({ bottles, memories, publications }: Collection) {
         <div><dt>Publicacions</dt><dd>{publications.length}</dd></div>
       </dl>
     </div>
-    <a className="cellar-preview" href="#/vinoteca">
+    <a className="cellar-preview" href="#/vinoteca/3d">
       <img src="/cellar.svg" alt="" />
       <span>Visita la vinoteca <Icon name="arrow" size={18} /></span>
     </a>
     <div className="profile-links">
-      <a href="#/vinoteca/llista"><Icon name="cellar" /><strong>Ampolles</strong><Icon name="arrow" size={17} /></a>
+      <a href="#/vinoteca"><Icon name="cellar" /><strong>Ampolles</strong><Icon name="arrow" size={17} /></a>
       <a href="#/perfil/records"><Icon name="book" /><strong>Records</strong><Icon name="arrow" size={17} /></a>
     </div>
   </section>;
@@ -165,7 +168,7 @@ export function BottleDetails({ view, memories, store, refresh }: {
 }) {
   const { busy, error, run } = useAction(refresh);
   return <section className="narrow">
-    <BackLink href={`#/vinoteca/ampolla/${view.bottle.id}`}>Vinoteca</BackLink>
+    <BackLink href="#/vinoteca">Vinoteca</BackLink>
     <div className="detail-art"><BottleArt view={view} /></div>
     <h1>{bottleName(view)}</h1>
     {view.product.producer && <p className="producer">{view.product.producer}</p>}

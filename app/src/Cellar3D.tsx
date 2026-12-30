@@ -85,9 +85,8 @@ export default function Cellar3D({ bottles, selectedBottleId, onSelect, onOpenBo
     {!cellar && <p role="status">Carregant la vista 3D…</p>}
     <div className="cellar-top">
       {cellar && view !== 'aisle'
-        ? <button className="button secondary cellar-icon" aria-label="Torna" onClick={() => cellar.back()}><Icon name="back" /></button>
-        : <a className="button secondary cellar-icon" aria-label="Tanca" href="#/inici"><Icon name="close" /></a>}
-      <button className="button secondary" onClick={onShowList}>Llista</button>
+        ? <button className="glass-button" aria-label="Torna" onClick={() => cellar.back()}><Icon name="back" size={18} /></button>
+        : <a className="glass-button" aria-label="Tanca" href="#/vinoteca"><Icon name="close" size={18} /></a>}
     </div>
     <div ref={actions} className="cellar-actions">{cellar && selected && <>
       <strong>{bottleName(selected)}</strong>
