@@ -1,3 +1,6 @@
+import { useEffect, useRef, useState } from 'react';
+import type { Cellar, CellarBottle, CellarSlots, CellarView } from './cellar3d/index.js';
+import { bottleName } from './model.ts';
 import type { BottleView } from './model.ts';
 import { Icon } from './ui.tsx';
 
@@ -9,10 +12,85 @@ export type Cellar3DProps = {
   onShowList: () => void;
 };
 
-export default function Cellar3D({ onShowList }: Cellar3DProps) {
-  return <div className="pending-3d">
+// Only the layout of the shelves: losing it moves bottles, never deletes them.
+const slotsKey = 'bottlearium-cellar-slots';
+
+function readSlots(): CellarSlots {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(slotsKey) ?? '{}');
+    if (!saved || typeof saved !== 'object') return {};
+    return Object.fromEntries(Object.entries(saved).filter(([, slot]) => Number.isInteger(slot?.bay) && Number.isInteger(slot?.i)));
+  } catch { return {}; }
+}
+
+function saveSlots(slots: CellarSlots) {
+  try { localStorage.setItem(slotsKey, JSON.stringify(slots)); } catch { /* The cellar works without saved places. */ }
+}
+
+// bottle.photo shows the whole bottle, so it is not used as a label.
+const toCellar = (view: BottleView): CellarBottle => ({
+  id: view.bottle.id, name: view.product.name, vintage: view.edition.vintage,
+  origin: view.product.origin, category: view.product.category, shape: view.geometry?.shape,
+});
+
+export default function Cellar3D({ bottles, selectedBottleId, onSelect, onOpenBottle, onShowList }: Cellar3DProps) {
+  const container = useRef<HTMLDivElement>(null);
+  const actions = useRef<HTMLDivElement>(null);
+  const latest = useRef({ bottles, onSelect });
+  latest.current = { bottles, onSelect };
+  const [cellar, setCellar] = useState<Cellar>();
+  const [view, setView] = useState<CellarView>('aisle');
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let mounted: Cellar | undefined;
+    async function load() {
+      try {
+        const { createCellar, hasWebGL } = await import('./cellar3d/index.js');
+        if (!active) return;
+        if (!hasWebGL()) { setFailed(true); return; }
+        const created = await createCellar(container.current!, {
+          bottles: latest.current.bottles.map(toCellar), slots: readSlots(),
+          onSlots: (slots) => { if (active) saveSlots(slots); },
+          onSelect: (id) => { if (active) latest.current.onSelect(id); },
+          onView: (next) => { if (active) setView(next); },
+          inspectInsets: () => ({ top: 12, bottom: (actions.current?.offsetHeight ?? 0) + 12 }),
+        });
+        if (!active) { created.dispose(); return; }
+        mounted = created;
+        setCellar(created);
+      } catch {
+        if (active) setFailed(true);
+      }
+    }
+    void load();
+    return () => { active = false; mounted?.dispose(); };
+  }, []);
+
+  useEffect(() => { cellar?.update(bottles.map(toCellar)); }, [cellar, bottles]);
+  useEffect(() => {
+    if (cellar && cellar.selected !== selectedBottleId) cellar.select(selectedBottleId);
+  }, [cellar, selectedBottleId]);
+
+  if (failed) return <div className="pending-3d">
     <img src="/cellar.svg" alt="" />
-    <div><Icon name="cube" size={30} /><p>La vista 3D encara no està disponible.</p>
+    <div><Icon name="cube" size={30} /><p>La vista 3D no està disponible.</p>
       <button className="button primary" onClick={onShowList}>Mostra la llista</button></div>
+  </div>;
+
+  const selected = bottles.find(({ bottle }) => bottle.id === selectedBottleId);
+  return <div className="cellar-3d">
+    <div ref={container} className="cellar-canvas" />
+    {!cellar && <p role="status">Carregant la vista 3D…</p>}
+    {cellar && view !== 'aisle' && <button className="button secondary cellar-back" aria-label="Torna" onClick={() => cellar.back()}>
+      <Icon name="back" /></button>}
+    <div ref={actions} className="cellar-actions">{cellar && selected && <>
+      <strong>{bottleName(selected)}</strong>
+      <div className="actions">
+        {view !== 'inspect' && <button className="button secondary" onClick={() => cellar.inspect(selected.bottle.id)}>Inspecciona</button>}
+        <button className="button primary" onClick={() => onOpenBottle(selected.bottle.id)}>Veure fitxa</button>
+      </div>
+    </>}</div>
   </div>;
 }

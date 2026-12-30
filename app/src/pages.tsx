@@ -12,11 +12,11 @@ export type Collection = Awaited<ReturnType<CollectionStore['snapshot']>>;
 const normalize = (value: string) => value.toLocaleLowerCase('ca').normalize('NFD').replace(/\p{Diacritic}/gu, '');
 const recentMemories = (memories: MemoryEntry[]) => [...memories].sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
 
-export function Cellar({ bottles, show3D }: { bottles: BottleView[]; show3D: boolean }) {
+export function Cellar({ bottles, show3D, initialBottleId }: { bottles: BottleView[]; show3D: boolean; initialBottleId?: string }) {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('');
   const [origin, setOrigin] = useState('');
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState(() => bottles.find(({ bottle }) => bottle.id === initialBottleId)?.bottle.id ?? null);
   const origins = [...new Set(bottles.flatMap(({ product }) => product.origin ? [product.origin] : []))]
     .sort((a, b) => a.localeCompare(b, 'ca'));
   const visible = bottles.filter((view) => (
@@ -27,14 +27,14 @@ export function Cellar({ bottles, show3D }: { bottles: BottleView[]; show3D: boo
   return <section>
     <div className="page-title"><h1>Vinoteca</h1>
       <div className="segmented" aria-label="Vista de la vinoteca">
-        <a href="#/vinoteca" aria-current={!show3D ? 'page' : undefined}>Llista</a>
-        <a href="#/vinoteca/3d" aria-current={show3D ? 'page' : undefined}>3D</a>
+        <a href="#/vinoteca/llista" aria-current={!show3D ? 'page' : undefined}>Llista</a>
+        <a href="#/vinoteca" aria-current={show3D ? 'page' : undefined}>3D</a>
       </div>
     </div>
     {show3D ? <Suspense fallback={<p role="status">Carregant la vista 3D…</p>}>
       <Cellar3D bottles={bottles} selectedBottleId={selected} onSelect={setSelected}
-        onOpenBottle={(id) => { setSelected(id); location.hash = `#/ampolla/${id}`; }}
-        onShowList={() => { location.hash = '#/vinoteca'; }} />
+        onOpenBottle={(id) => { location.hash = `#/ampolla/${id}`; }}
+        onShowList={() => { location.hash = '#/vinoteca/llista'; }} />
     </Suspense> : <>
       <label className="search"><Icon name="search" size={20} /><span className="sr-only">Cerca una ampolla</span>
         <input type="search" placeholder="Cerca una ampolla" value={query} onChange={(event) => setQuery(event.target.value)} />
@@ -122,12 +122,12 @@ export function Profile({ bottles, memories, publications }: Collection) {
         <div><dt>Publicacions</dt><dd>{publications.length}</dd></div>
       </dl>
     </div>
-    <a className="cellar-preview" href="#/vinoteca/3d">
+    <a className="cellar-preview" href="#/vinoteca">
       <img src="/cellar.svg" alt="" />
       <span>Visita la vinoteca <Icon name="arrow" size={18} /></span>
     </a>
     <div className="profile-links">
-      <a href="#/vinoteca"><Icon name="cellar" /><strong>Ampolles</strong><Icon name="arrow" size={17} /></a>
+      <a href="#/vinoteca/llista"><Icon name="cellar" /><strong>Ampolles</strong><Icon name="arrow" size={17} /></a>
       <a href="#/perfil/records"><Icon name="book" /><strong>Records</strong><Icon name="arrow" size={17} /></a>
     </div>
   </section>;
@@ -165,7 +165,7 @@ export function BottleDetails({ view, memories, store, refresh }: {
 }) {
   const { busy, error, run } = useAction(refresh);
   return <section className="narrow">
-    <BackLink href="#/vinoteca">Vinoteca</BackLink>
+    <BackLink href={`#/vinoteca/ampolla/${view.bottle.id}`}>Vinoteca</BackLink>
     <div className="detail-art"><BottleArt view={view} /></div>
     <h1>{bottleName(view)}</h1>
     {view.product.producer && <p className="producer">{view.product.producer}</p>}
