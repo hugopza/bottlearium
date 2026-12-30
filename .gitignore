@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.venv/
+build/
+*.log
+.env*
+.DS_Store
+.claude/
+
+# Internal working material: stays on disk, never in this public repository
+/docs/product/
+/docs/reference/
+/docs/research/
+/spikes/
