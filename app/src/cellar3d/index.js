@@ -208,7 +208,7 @@ export async function createCellar(container, options = {}) {
   function entrance() {
     Object.assign(pose, { x: 0, y: .3, h: EYE, yaw: 0, pitch: -.07 }); if (!bottles.length || bottles.length > 20) return
     const sp = bottles.filter(b => b.sp).length * 2 > bottles.length, group = bottles.filter(b => b.sp === sp), side = sp ? -1 : 1
-    const near = Math.min(...group.map(b => -b.centre.z - (sp ? b.f.r : b.f.h / 2))), at = safe({ x: side, y: near - 1.15 }, L)
+    const near = Math.min(...group.map(b => -b.centre.z - (sp ? b.f.r : b.f.h / 2))), at = safe({ x: side * .25, y: near - 1.15 }, L)
     const bearing = Math.atan2(Math.abs(group[0].centre.x - at.x), near - at.y)
     Object.assign(pose, at, { yaw: side * Math.max(0, bearing - hfov() / 2 + .12) })
   }
