@@ -163,6 +163,8 @@ dialog.camera { inset: 0; width: 100%; height: 100%; max-width: none; max-height
 .editor fieldset.status-panel { padding: 0 12px 8px; }
 .editor-details > fieldset { margin-top: 12px; }
 .editor legend { font-weight: 650; font-size: .91rem; padding: 0; margin-bottom: 8px; }
+.review { color: #7a5310; font-size: .8rem; font-style: normal; font-weight: 650; }
+.editor label:has(.review) :is(input, select) { border: 2px solid #a5751f; }
 .form-bottle { display: flex; align-items: center; gap: 10px; background: var(--soft); padding: 5px 12px; border-radius: 8px; margin-bottom: 15px; }
 .photo-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 6px; }
 .photo-strip img { width: 100%; height: min(40vw, 260px); min-height: 120px; object-fit: cover; border-radius: 7px; }

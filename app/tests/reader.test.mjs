@@ -1,0 +1,53 @@
+// Label reader rules, on invented labels.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { extractFields } from '../src/reader/fields.ts';
+import { findOwned } from '../src/reader/match.ts';
+
+const line=(text,height,y,extra) => ({ text,score: .99,x: 200,y,width: text.length*height*.5,height,...extra });
+const values=(lines,known) => Object.fromEntries(Object.entries(extractFields(lines,{ now: 2026,...known })).map(([k,f]) => [k,f.value]));
+
+test('wine label',() => {
+  assert.deepEqual(values([line('LES TRES PEDRES',60,300),line('2019',24,400),line('Priorat',26,460),line('Denominació d\'Origen',18,490),line('75 cl  14% vol',18,600)]),
+    { name: 'LES TRES PEDRES',vintage: '2019',origin: 'Priorat',volume: 750,abv: 14 });
+});
+test('founding year, age and strength are not the vintage',() => {
+  const v=values([line('NORTHWIND',60,200),line('SINCE',14,300),line('1987',30,320),line('12 years',24,400),line('Single Malt Whisky',24,450),line('40% alc/vol 700 ml',18,600)]);
+  assert.equal(v.vintage,undefined);
+  assert.deepEqual([v.category,v.abv,v.volume,v.name],['whisky',40,700,'NORTHWIND']);
+});
+test('doubtful year stays empty; name is always proposed',() => {
+  assert.equal(values([line('2019',24,100),line('2021',24,500)]).vintage,undefined);
+  const f=extractFields([line('CASA ALTA',50,200),line('Les Feixes',40,500)]);
+  assert.deepEqual([f.name.value,f.name.review],['CASA ALTA',true]);
+});
+test('a maker needs evidence: cellar word, known producer or repeated text',() => {
+  const lines=[line('CASA ALTA',50,200),line('Les Feixes',40,500)];
+  assert.equal(values(lines).producer,undefined);
+  assert.equal(values(lines,{ knownProducers: ['Les Feixes'] }).producer,'Les Feixes');
+  assert.equal(values([...lines,line('Les Feixes',18,40)]).producer,'Les Feixes');
+});
+test('maker word, wherever it is and however big',() => {
+  const v=values([line('Bodega Sierra Parda',60,150),line('LUNA LLENA',40,600)]);
+  assert.deepEqual([v.name,v.producer],['LUNA LLENA','Bodega Sierra Parda']);
+});
+test('cuvee words mark the name even when the maker is printed bigger',() => {
+  const v=values([line('Anna Rovira',70,200),line('Vieilles Vignes',30,320)]);
+  assert.deepEqual([v.name,v.producer],['Vieilles Vignes',undefined]);
+});
+test('text repeated on the capsule is the maker of a wine and the brand of a spirit',() => {
+  const wine=values([line('Puig Alt',20,40),line('Puig Alt',55,500),line('La Solana',45,650)]);
+  assert.deepEqual([wine.name,wine.producer],['La Solana','Puig Alt']);
+  const gin=values([line('BOREAL',20,40),line('BOREAL',80,500),line('London Dry Gin',25,600)]);
+  assert.equal(gin.name,'BOREAL');
+});
+test('stored spelling, odd capitals and stray punctuation',() => {
+  const v=values([line('- ViNya VERda.',60,200),line('Cellr Ombriu',30,600)],{ knownProducers: ['Celler Ombriu'] });
+  assert.deepEqual([v.name,v.producer],['Vinya Verda','Celler Ombriu']);
+});
+test('owned bottle: found by the label text, stranger rejected',() => {
+  const bottle={ product: { name: 'Les Tres Pedres' },edition: { vintage: '2019' },variant: {} };
+  const read=(...texts) => ({ lines: texts.map((text,i) => line(text,40,100*i)) });
+  assert.deepEqual(findOwned(read('LES TRES PEDRES','2019'),[bottle]),[bottle]);
+  assert.deepEqual(findOwned(read('MONTE CLARO','2019'),[bottle]),[]);
+});

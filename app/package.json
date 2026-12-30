@@ -3,20 +3,25 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.18" },
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "dev": "vite",
+    "models": "node scripts/models.mjs",
     "typecheck": "tsc --noEmit",
     "build": "vite build",
     "test": "node --test --test-timeout=10000 tests/*.test.mjs"
   },
   "dependencies": {
+    "onnxruntime-web": "1.31.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "js-yaml": "4.3.3",
     "typescript": "5.9.3",
     "vite": "8.4.6"
   }

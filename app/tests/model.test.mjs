@@ -80,3 +80,13 @@ test('saving failure stops publication', async () => {
   }, memory, null, 'token'));
   assert.equal(published, false);
 });
+
+test('a bottle with a similar label is offered, never across vintages or volumes', () => {
+  const owned = { ...bottle, bottle: { id: 'owned' } };
+  const draft = { ...bottle, bottle: { id: 'draft' }, product: { name: 'Gran Reserv', producer: undefined } };
+  assert.deepEqual(matchingBottles(draft, [owned]).possible, []);
+  assert.deepEqual(matchingBottles(draft, [owned], ['owned']), { exact: undefined, possible: [owned] });
+  for (const change of [{ edition: { vintage: '2023' } }, { variant: { volume: 1500 } }]) {
+    assert.deepEqual(matchingBottles({ ...draft, ...change }, [owned], ['owned']).possible, []);
+  }
+});

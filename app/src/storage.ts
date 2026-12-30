@@ -47,11 +47,21 @@ async function readBottles(transaction: IDBTransaction): Promise<BottleView[]> {
   });
 }
 
-export function matchingBottles(view: BottleView, bottles: BottleView[]) {
+// `similar` lists owned bottles whose label reads like the new one. They are only offered as a choice, and never
+// when a vintage, edition or volume written on both differs.
+export function matchingBottles(view: BottleView, bottles: BottleView[], similar: string[] = []) {
   const matches = bottles.filter(({ bottle }) => !bottle.canonicalId && !isExampleBottle(bottle.id) && bottle.id !== view.bottle.id);
+  const details = ({ edition, variant }: BottleView) => [edition.vintage, edition.name?.trim().toLowerCase(), variant.volume];
+  const compatible = (other: BottleView) => details(view).every((value, index) => {
+    const owned = details(other)[index];
+    return !value || !owned || value === owned;
+  });
   return {
     exact: matches.find((other) => bottleMatch(view, other) === 'exact'),
-    possible: matches.filter((other) => bottleMatch(view, other) === 'possible'),
+    possible: matches.filter((other) => {
+      const match = bottleMatch(view, other);
+      return match === 'possible' || (!match && similar.includes(other.bottle.id) && compatible(other));
+    }),
   };
 }
 
@@ -146,12 +156,12 @@ export class CollectionStore {
     });
   }
 
-  async saveScan(view: BottleView, memory: Memory, sharing: Sharing | null, choice?: string | null) {
+  async saveScan(view: BottleView, memory: Memory, sharing: Sharing | null, choice?: string | null, similar?: string[]) {
     const token = memory.id;
     await this.transact([...catalog, 'memories'], 'readwrite', async (transaction) => {
       const memories = transaction.objectStore('memories');
       if (await request(memories.get(memory.id))) return;
-      const { exact, possible } = matchingBottles(view, await readBottles(transaction));
+      const { exact, possible } = matchingBottles(view, await readBottles(transaction), similar);
       const selected = exact ?? possible.find(({ bottle }) => bottle.id === choice);
       if (!selected && ((choice === undefined && possible.length) || typeof choice === 'string')) {
         throw new BottleChoiceError();

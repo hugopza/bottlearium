@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { BottleView, Category, Memory, MemoryEntry, Photo, Publication, Sharing } from './model.ts';
 import { bottleName, categories, displayDate, localDate, projectMemory } from './model.ts';
@@ -7,6 +7,7 @@ import { BottleChoiceError, DuplicateBottleError, matchingBottles, saveMemoryAnd
 import type { CollectionStore } from './storage.ts';
 import type { Collection } from './pages.tsx';
 import { Camera } from './Camera.tsx';
+import { useLabelReading } from './useLabelReading.ts';
 
 const defaultSharing: Sharing = { audience: 'followers', precision: 'none' };
 export const audienceLabels = { followers: 'Seguidors', public: 'Públic' };
@@ -30,7 +31,12 @@ export function BottleForm({ existing, collection, store, refresh }: {
   const memory = photo ? { ...record.memory, photos: [photo, ...record.memory.photos] } : record.memory;
   const { bottle, product, edition, variant, geometry } = existing ?? {};
   const detail = `#/ampolla/${id}`;
-  const matches = draft && collection ? matchingBottles(draft, collection.bottles) : undefined;
+  const form = useRef<HTMLFormElement>(null);
+  const label = useLabelReading({
+    form, photo, active: !existing && !camera, bottles: collection?.bottles ?? [],
+    onFill: () => { setDraft(readBottle(new FormData(form.current!))); setChoice(undefined); },
+  });
+  const matches = draft && collection ? matchingBottles(draft, collection.bottles, label.similar) : undefined;
 
   function readBottle(data: FormData): BottleView {
     const variantId = variant?.id ?? `${id}-variant`;
@@ -62,12 +68,13 @@ export function BottleForm({ existing, collection, store, refresh }: {
       input.reportValidity();
       return;
     }
+    label.cancel();
     setBusy(true);
     setError('');
     const route = location.hash;
     try {
       if (existing) await store.saveBottle(view);
-      else await store.saveScan(view, trimmedMemory(memory), record.share ? record.sharing : null, choice);
+      else await store.saveScan(view, trimmedMemory(memory), record.share ? record.sharing : null, choice, label.similar);
       await refresh();
       if (location.hash === route) location.hash = existing ? detail : `#/record/${memory.id}`;
     } catch (failure) {
@@ -88,10 +95,12 @@ export function BottleForm({ existing, collection, store, refresh }: {
     {(existing || photo) && <section className="narrow" hidden={camera}>
       {existing && <BackLink href={detail}>Fitxa de l’ampolla</BackLink>}
       <h1>{existing ? 'Edita l’ampolla' : 'Escaneja'}</h1>
-      <form className="editor" onSubmit={submit} onInvalid={(event) => {
+      <form ref={form} className="editor" onSubmit={submit} onInvalid={(event) => {
         const details = (event.target as HTMLElement).closest('details');
         if (details) details.open = true;
       }} onChange={(event) => {
+        const changed = event.target as EventTarget;
+        if ((changed instanceof HTMLInputElement || changed instanceof HTMLSelectElement) && changed.name) label.touch(changed.name);
         if (collection && event.target instanceof HTMLInputElement &&
             ['name', 'producer', 'edition', 'vintage', 'volume'].includes(event.target.name)) {
           setDraft(readBottle(new FormData(event.currentTarget)));
@@ -118,33 +127,34 @@ export function BottleForm({ existing, collection, store, refresh }: {
               {photo && <button className="button secondary" type="button" disabled={busy || preparing} onClick={() => setPhoto(undefined)}>Treu la foto</button>}
             </> : <button className="button secondary" type="button" disabled={busy} onClick={() => setCamera(true)}>Torna a fer la foto</button>}
           </div>
+          {!existing && <p role="status">{label.message}</p>}
           {preparing && <p role="status">Preparant les fotos…</p>}
           {photoError && <p role="alert">{photoError}</p>}
         </div>
         {!existing && <h2>Ampolla</h2>}
-        <label>Nom <input required name="name" defaultValue={product?.name} maxLength={100}
+        <label><span>Nom{mark('name')}</span> <input required name="name" defaultValue={product?.name} maxLength={100}
           onChange={(event) => event.currentTarget.setCustomValidity('')} /></label>
-        <label>Marca <input name="producer" defaultValue={product?.producer} maxLength={100} /></label>
+        <label><span>Marca{mark('producer')}</span> <input name="producer" defaultValue={product?.producer} maxLength={100} /></label>
         <details className="editor-details" open={existing ? true : undefined}>
           <summary>Més dades de l’ampolla</summary>
           <div className="fields">
-            <label>Categoria <select name="category" defaultValue={product?.category ?? ''}>
+            <label><span>Categoria{mark('category')}</span> <select name="category" defaultValue={product?.category ?? ''}>
               <option value="">Sense especificar</option>
               {Object.entries(categories).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
             </select></label>
-            <label>Regió d’origen <input name="origin" defaultValue={product?.origin} maxLength={100} /></label>
+            <label><span>Regió d’origen{mark('origin')}</span> <input name="origin" defaultValue={product?.origin} maxLength={100} /></label>
           </div>
           <div className="fields">
             <label>Edició <input name="edition" defaultValue={edition?.name} maxLength={80} /></label>
-            <label>Anyada <input name="vintage" type="number" min="1" max="9999" defaultValue={edition?.vintage} /></label>
+            <label><span>Anyada{mark('vintage')}</span> <input name="vintage" type="number" min="1" max="9999" defaultValue={edition?.vintage} /></label>
           </div>
           <div className="fields">
-            <label>Volum (ml) <input name="volume" type="number" min="1" step="1" defaultValue={variant?.volume} /></label>
-            <label>Graduació (% vol.) <input name="abv" type="number" min="0" max="100" step="0.1" defaultValue={variant?.abv} /></label>
+            <label><span>Volum (ml){mark('volume')}</span> <input name="volume" type="number" min="1" step="1" defaultValue={variant?.volume} /></label>
+            <label><span>Graduació (% vol.){mark('abv')}</span> <input name="abv" type="number" min="0" max="100" step="0.1" defaultValue={variant?.abv} /></label>
           </div>
         </details>
         {!existing && <><h2>Record</h2><MemoryFields record={record} previewMemory={memory}
-          bottleLabel={draft ? bottleName(matches?.exact ?? draft) : 'Record'} busy={busy} compact /></>}
+          bottleLabel={matches?.exact ? bottleName(matches.exact) : draft?.product.name ? bottleName(draft) : 'Record'} busy={busy} compact /></>}
         {error && <p role="alert">{error}</p>}
         <button className="button primary wide" disabled={busy || preparing || record.preparing}>
           {existing ? 'Desa l’ampolla' : record.share ? 'Desa i comparteix' : 'Desa'}
@@ -152,6 +162,10 @@ export function BottleForm({ existing, collection, store, refresh }: {
       </form>
     </section>}
   </>;
+
+  function mark(name: string) {
+    return label.review.has(name) && <em className="review"> Revisa-ho</em>;
+  }
 
   function recordCount(view: BottleView) {
     const count = collection?.memories.filter(({ bottleId }) => bottleId === view.bottle.id).length ?? 0;
