@@ -80,7 +80,7 @@ export async function searchPlaces(text: string, near: Point, signal: AbortSigna
 
 /** The nearest sensible name: a venue only when the pin is practically on it, else the street, else just the zone. */
 export function propose(point: Point, features: Feature[]) {
-  const near = features.map((feature) => ({ feature, distance: metres(point, pointOf(feature)) }));
+  const near = features.map((feature) => ({ feature, distance: metres(point, pointOf(feature)) })).sort((a, b) => a.distance - b.distance);
   const venue = near.find(({ feature, distance }) => feature.properties.type === 'house' && feature.properties.name && distance < 40);
   const door = near.find(({ feature, distance }) => feature.properties.type === 'house' && feature.properties.street && distance < 60);
   const street = near.find(({ feature, distance }) => feature.properties.type === 'street' && distance < 250);
@@ -92,7 +92,8 @@ export function propose(point: Point, features: Feature[]) {
 }
 
 export async function nameOf(point: Point, signal: AbortSignal) {
-  const query = new URLSearchParams({ lat: String(point.lat), lon: String(point.lon), limit: '5', lang: 'default' });
+  // The provider only gets the point to some 10 m. With a few more answers, the nearest is still chosen here, from the real one.
+  const query = new URLSearchParams({ lat: point.lat.toFixed(4), lon: point.lon.toFixed(4), limit: '10', lang: 'default' });
   return propose(point, await ask(`/reverse?${query}`, signal));
 }
 

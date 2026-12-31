@@ -110,6 +110,13 @@ test('a far venue does not name the point, and the zone is never smaller than th
   assert.equal(propose(point, [feature(3.15304, 42.37371, { type: 'house', name: 'Bar', city: 'Barcelona', county: 'Barcelonès' })]).region, 'Barcelona');
 });
 
+test('the name of a point is asked for to some 10 m, and still chosen from the exact point', async (t) => {
+  const asked = provider(t, [feature(3.15312, 42.37378, { type: 'house', name: 'Del costat' }), feature(3.15304, 42.37372, { type: 'house', name: 'El bar' })]);
+  assert.equal((await nameOf(point, AbortSignal.timeout(1000))).exact, 'El bar');
+  assert.deepEqual([asked[0].url.searchParams.get('lat'), asked[0].url.searchParams.get('lon')], ['42.3737', '3.1530']);
+  assert.doesNotMatch(asked[0].url.href, /42\.37371|3\.15304/);
+});
+
 test('tiny camera noise is the same point', () => {
   assert.ok(samePoint(point, { lat: 42.37372, lon: 3.15303 }));
   assert.ok(!samePoint(point, { lat: 42.374, lon: 3.15304 }));
