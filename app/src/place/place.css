@@ -1,0 +1,106 @@
+dialog.map-dialog {
+  --sheet: 236px;
+  inset: 0; width: 100%; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border-radius: 0;
+  overflow: hidden; background: #f3efe4; overscroll-behavior: contain;
+}
+.map-dialog [hidden] { display: none !important; }
+.map-box { position: absolute !important; inset: 0; border-radius: inherit; }
+.map-box .maplibregl-canvas-container { border-radius: inherit; }
+/* The map fills the dialog, so its focus is a ring where the pin points, not a frame around everything. */
+.map-box canvas { border-radius: inherit; outline: 0; }
+.map-box:has(canvas:focus-visible)::after {
+  content: ""; position: absolute; z-index: 1; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px;
+  border: 3px solid #347758; border-radius: 50%; box-shadow: 0 0 0 2px var(--white), inset 0 0 0 2px var(--white); pointer-events: none;
+}
+.map-box:has(~ .map-aim) { --aim: calc((100% - var(--sheet) + 64px) / 2); }
+.map-box:has(~ .map-aim):has(canvas:focus-visible)::after { top: var(--aim); }
+.map-dialog:focus-visible { outline: 0; }
+.map-round, .map-zoom button {
+  display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%;
+  background: var(--white); color: var(--green); box-shadow: 0 2px 12px #20302a26;
+}
+.map-round:active, .map-zoom button:active { opacity: .7; }
+.map-close { position: absolute; z-index: 3; top: max(12px, env(safe-area-inset-top)); right: 14px; color: var(--ink); }
+.map-round[aria-busy="true"] svg { animation: map-wait 1s ease-in-out infinite alternate; }
+@keyframes map-wait { to { opacity: .25; } }
+
+/* The pin does not move: the map does, under it. Its tip is the centre of the free map. */
+.map-aim { position: absolute; z-index: 1; left: 50%; top: calc((100% - var(--sheet) + 64px) / 2); width: 0; height: 0; pointer-events: none; transition: opacity .25s; }
+.map-aim[data-ready="false"] { opacity: 0; }
+.map-aim.far .pin { opacity: .45; }
+.map-aim::before { content: ""; position: absolute; left: -5px; top: -2.500px; width: 10px; height: 5px; border-radius: 50%; background: #20302a59; }
+.map-aim .pin { position: absolute; left: -17px; top: -43px; transition: transform .2s cubic-bezier(.3, 1.500, .6, 1), opacity .2s; }
+.map-aim.moving .pin { transform: translateY(-10px); }
+.pin { display: block; filter: drop-shadow(0 2px 3px #20302a40); }
+
+.map-search { position: absolute; z-index: 2; top: max(12px, env(safe-area-inset-top)); left: 14px; right: 68px; }
+.map-search-field { display: flex; align-items: center; gap: 9px; padding-left: 14px; border-radius: 22px; background: var(--white); color: var(--muted); box-shadow: 0 2px 12px #20302a26; }
+.map-search-field:focus-within { box-shadow: 0 0 0 2px var(--green), 0 2px 12px #20302a26; }
+.map-search-field svg { flex: none; }
+.map-search-field input, .map-search-field input:focus { padding-left: 0; background: transparent !important; box-shadow: none !important; }
+.map-search ul, .map-search-none { margin: 8px 0 0; padding: 6px; border-radius: 20px; background: var(--white); box-shadow: 0 8px 28px #20302a2b; }
+.map-search ul { max-height: min(330px, 46dvh); overflow-y: auto; list-style: none; }
+.map-search li { display: grid; gap: 1px; min-height: 44px; align-content: center; padding: 8px 12px; border-radius: 14px; cursor: pointer; overflow-wrap: anywhere; }
+.map-search li:is(:hover, [aria-selected="true"]) { background: var(--field); }
+.map-search li strong { font-weight: 600; font-size: .95rem; }
+.map-search li span { color: var(--muted); font-size: .82rem; }
+.map-search-none { padding: 14px 16px; font-size: .9rem; color: var(--muted); }
+
+.map-tools { position: absolute; z-index: 1; right: 14px; bottom: calc(var(--sheet) + 14px); display: grid; gap: 10px; }
+.map-tools.low { bottom: calc(100px + env(safe-area-inset-bottom)); }
+.map-zoom { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .map-zoom { display: grid; border-radius: 22px; overflow: hidden; background: var(--white); box-shadow: 0 2px 12px #20302a26; }
+  .map-zoom button { height: 40px; border-radius: 0; background: none; box-shadow: none; }
+  .map-zoom button:focus-visible { outline-offset: -5px; border-radius: 20px; }
+}
+.map-credits { position: absolute; z-index: 1; left: 12px; bottom: calc(var(--sheet) + 7px); padding: 1px 7px; border-radius: 8px; background: #f8f6f0b8; color: #585e53; font-size: 10px; line-height: 1.5; }
+.map-credits a:hover { text-decoration: underline; }
+
+.map-sheet { position: absolute; z-index: 1; left: 0; right: 0; bottom: 0; padding: 16px 20px max(20px, env(safe-area-inset-bottom)); border-radius: 26px 26px 0 0; background: var(--paper); box-shadow: 0 -4px 26px #20302a1f; }
+.map-note { color: var(--muted); font-size: .88rem; line-height: 1.4; }
+.map-note:not(:empty) { margin-bottom: 8px; }
+.map-names { margin-bottom: 14px; transition: opacity .2s; }
+.map-names[data-naming="true"] { opacity: .5; }
+.map-names label { display: flex; align-items: center; gap: 12px; }
+.map-names label + label { border-top: 1px solid var(--line); }
+.map-names span { flex: none; width: 38px; color: var(--muted); font-size: .82rem; }
+.map-names input:not([type="checkbox"]) { min-height: 48px; padding: 8px 0; border-radius: 0; background: none; text-overflow: ellipsis; }
+.map-names label:first-child input { font: 400 1.28rem/1.3 var(--serif); letter-spacing: -.01em; }
+.map-names input:not([type="checkbox"]):focus { background: none; box-shadow: inset 0 -2px var(--green); }
+
+.map-off { position: absolute; inset: 0 0 var(--sheet); display: grid; place-content: center; justify-items: center; gap: 10px; padding: 64px 34px 24px; text-align: center; }
+.map-off p { max-width: 32ch; color: var(--muted); font-size: .93rem; text-wrap: balance; }
+.map-off .button { margin-top: 6px; }
+.map-off .place-picture { width: min(100%, 420px); margin-bottom: 14px; border-radius: 20px; }
+.map-opening { position: absolute; inset: 45% 0 auto; text-align: center; color: var(--muted); font-size: .9rem; }
+.map-caption { position: absolute; z-index: 1; left: 14px; right: 14px; bottom: max(14px, env(safe-area-inset-bottom)); display: grid; gap: 2px; padding: 14px 18px; border-radius: 22px; background: var(--paper); box-shadow: 0 4px 22px #20302a26; overflow-wrap: anywhere; }
+.map-caption strong { font: 400 1.24rem/1.25 var(--serif); letter-spacing: -.01em; }
+.map-caption span { color: var(--muted); font-size: .88rem; }
+.map-dialog:has(.map-caption) { --sheet: calc(84px + env(safe-area-inset-bottom)); }
+
+.place-card { display: block; width: 100%; margin: 0; padding: 0; border: 0; border-radius: 20px; overflow: hidden; background: var(--white); box-shadow: 0 0 0 1px #20302a12; text-align: left; }
+button.place-card:active { opacity: .8; }
+.place-picture { position: relative; display: block; overflow: hidden; aspect-ratio: 2.1; max-height: 230px; width: 100%; background: #f3efe4; }
+.place-picture img { width: 100%; height: 100%; object-fit: cover; }
+.place-picture .pin { position: absolute; left: calc(50% - 15px); top: calc(50% - 38px); width: 30px; height: 39px; }
+.place-picture small { position: absolute; right: 8px; bottom: 6px; padding: 0 6px; border-radius: 7px; background: #f8f6f0b8; font-size: 9.500px; line-height: 1.6; }
+.place-row { display: flex; align-items: center; gap: 11px; min-height: 58px; padding: 10px 12px 10px 16px; }
+.place-row > svg { flex: none; color: var(--green); }
+.place-words { flex: 1; min-width: 0; display: grid; gap: 1px; overflow-wrap: anywhere; }
+.place-words strong { font-weight: 600; font-size: .96rem; line-height: 1.3; }
+.place-words span { color: var(--muted); font-size: .85rem; }
+.place-open { display: flex; align-items: center; gap: 2px; flex: none; color: var(--muted); font-size: .84rem; }
+.place-field { display: grid; gap: 12px; }
+.editor .place-field legend { margin-bottom: 8px; }
+
+@media (min-width: 740px) {
+  dialog.map-dialog { inset: 0; margin: auto; width: min(780px, calc(100vw - 48px)); height: min(680px, calc(100dvh - 48px)); border-radius: 26px; }
+  .map-sheet { left: 14px; right: 14px; bottom: 14px; border-radius: 22px; padding: 12px 20px 16px; box-shadow: 0 4px 26px #20302a2b; }
+  .map-search { right: auto; width: 340px; }
+  .map-sheet .wide { width: auto; min-width: 220px; display: flex; margin-left: auto; }
+  .map-credits, .map-tools:not(.low) { margin-bottom: 14px; }
+}
+.memory-detail > .place-card { margin-bottom: 12px; }
+.post-copy .place-card { margin-top: 14px; }
+.editor .place-field .actions { margin: 0; }

@@ -1,6 +1,7 @@
 import { memo, useRef, useState } from 'react';
 import { BottleImage } from '../BottleImage.tsx';
 import { bottleName } from '../model.ts';
+import { PlaceCard } from '../place/PlaceMap.tsx';
 import { BackLink, ConfirmDialog, Icon } from '../ui.tsx';
 import type { Picture, Post } from './api.ts';
 import { failure, useSession } from './context.ts';
@@ -116,6 +117,7 @@ export const PostCard = memo(function PostCard({ post, full, onGone, onComments,
       <p className="post-wine">{post.title && <a href={bottleHref}>{name}</a>}
         {about && <small aria-label={post.rating ? `${product.origin ? `${product.origin}, ` : ''}${formatRating(post.rating)} de 5` : undefined}
           role={post.rating ? 'img' : undefined}>{about}</small>}</p>
+      {full && <PlaceCard place={post.where} />}
     </div>
     <div className="post-actions">
       <button type="button" className="heart" aria-pressed={post.liked} aria-disabled={liking} aria-label={`M’agrada, ${post.likes}`} onClick={toggleLike}>

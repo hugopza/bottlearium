@@ -1,4 +1,5 @@
 import type { BottleView } from '../model.ts';
+import type { PublicPlace } from '../place/place.ts';
 
 // What the screens need from the social side. The browser version and the server version both implement SocialApi.
 
@@ -31,6 +32,8 @@ export type Post = {
   comment: string;
   /** Already reduced to the precision the author chose. */
   location?: string;
+  /** The same in parts, for the map. The point only comes with the precision 'exact'. */
+  where?: PublicPlace;
   /** Day of the memory, YYYY-MM-DD. */
   date: string;
   publishedAt: string;
