@@ -1,6 +1,6 @@
 import { exampleBottles, exampleMemories, isExampleBottle } from './examples.ts';
 import { bottleIdentityKey, bottleMatch, projectMemory } from './model.ts';
-import type { Appearance, Bottle, BottleView, Edition, GeometryFamily, Memory, MemoryEntry, Product, Publication, Sharing, Variant } from './model.ts';
+import type { Appearance, Bottle, BottleView, Edition, GeometryFamily, LabelPicture, Memory, MemoryEntry, Product, Publication, Sharing, Variant } from './model.ts';
 
 const catalog = ['geometries', 'products', 'editions', 'variants', 'bottles'];
 const stores = [...catalog, 'memories', 'publications'];
@@ -21,6 +21,15 @@ function request<T>(operation: IDBRequest<T>): Promise<T> {
 /** Whether the look of both is read from the same photos. */
 export const samePictures = (a: Pick<Bottle, 'photo' | 'labels'>, b: Pick<Bottle, 'photo' | 'labels'>) =>
   a.photo?.id === b.photo?.id && a.labels?.front?.id === b.labels?.front?.id;
+
+/** The bottle with the back label of its own back photo, which `source` may already have read. Otherwise it is still to be read. */
+function withBack(bottle: Bottle, source: Bottle = bottle): Bottle {
+  const back = bottle.labels?.back?.id, { backLabel: _, ...look } = bottle.appearance ?? {};
+  // Without a mark it came with its look, from another device.
+  const own = Boolean(back) && back === source.labels?.back?.id && (!source.backRead || source.backRead === back);
+  const backLabel = own ? source.appearance?.backLabel : undefined;
+  return { ...bottle, backRead: own ? source.backRead : undefined, appearance: bottle.appearance && (backLabel ? { ...look, backLabel } : look) };
+}
 
 function writeBottle(transaction: IDBTransaction, view: BottleView) {
   if (view.geometry) transaction.objectStore('geometries').put(view.geometry);
@@ -169,8 +178,10 @@ export class CollectionStore {
       if (matchingBottles(view, bottles).exact) throw new DuplicateBottleError();
       // The look of these same photos may have arrived while the form was open.
       const stored = bottles.find(({ bottle }) => bottle.id === view.bottle.id)?.bottle;
-      const appearance = view.bottle.appearance ?? (stored && samePictures(stored, view.bottle) ? stored?.appearance : undefined);
-      writeBottle(transaction, { ...view, bottle: { ...view.bottle, appearance } });
+      const same = stored && samePictures(stored, view.bottle);
+      const appearance = view.bottle.appearance ?? (same ? stored.appearance : undefined);
+      const bottle = { ...view.bottle, appearance };
+      writeBottle(transaction, { ...view, bottle: withBack(bottle, same && !bottle.backRead && !bottle.appearance?.backLabel ? stored : bottle) });
     });
   }
 
@@ -179,7 +190,18 @@ export class CollectionStore {
     return this.transact(['bottles'], 'readwrite', async (transaction) => {
       const store = transaction.objectStore('bottles');
       const bottle: Bottle | undefined = await request(store.get(from.id));
-      if (bottle && samePictures(bottle, from)) store.put({ ...bottle, appearance });
+      if (bottle && samePictures(bottle, from)) store.put(withBack({ ...bottle, appearance, backRead: undefined }));
+    });
+  }
+
+  /** Adds the label read from the back photo of `from`, or notes that it cannot be read. Nothing else changes. */
+  setBackLabel(from: Bottle, backLabel?: LabelPicture) {
+    return this.transact(['bottles'], 'readwrite', async (transaction) => {
+      const store = transaction.objectStore('bottles'), backRead = from.labels?.back?.id;
+      const bottle: Bottle | undefined = await request(store.get(from.id));
+      if (!backRead || !bottle || !samePictures(bottle, from) || bottle.labels?.back?.id !== backRead) return;
+      const { backLabel: _, ...look } = bottle.appearance ?? {};
+      store.put({ ...bottle, backRead, appearance: backLabel ? { ...look, backLabel } : bottle.appearance && look });
     });
   }
 
@@ -214,7 +236,7 @@ export class CollectionStore {
         const next = { ...own, photo: own.photo ?? photo, labels: front || back ? { front, back } : undefined };
         // With other pictures the look has to be read again, unless the scan brings that of these same ones.
         const appearance = samePictures(next, own) && own.appearance ? own.appearance : samePictures(next, view.bottle) ? view.bottle.appearance : undefined;
-        transaction.objectStore('bottles').put({ ...next, appearance });
+        transaction.objectStore('bottles').put(withBack({ ...next, appearance }, own.labels?.back ? own : view.bottle));
       }
       memories.add({
         ...memory, bottleId: selected?.bottle.id ?? view.bottle.id,

@@ -20,12 +20,12 @@ function dot(c, x, y, r) { c.beginPath(); c.arc(x, y, r, 0, 7); c.fill() }
 function leaf(c, x, y) { c.beginPath(); c.ellipse(x, y - 4, 3, 5.5, .5, 0, 7); c.stroke() }
 function tree(c, x, y, r) { p(c, x, y, x, y - r); for (let i = 0; i < 26; i++) { const a = i * 2.4, q = r * .62 * Math.sqrt(i / 26); dot(c, x + Math.cos(a) * q, y - r * 1.25 + Math.sin(a) * q * .8, r * .1) } }
 
-// Drawn in millimetres, so nothing is stretched once it wraps the bottle.
-export function drawLabel(c, b, x, y, S, image, T = S) {
-  const l = look(b), f = l.f, w = f.square > 2 ? 72 : f.span * f.r * 1000, h = (f.label[1] - f.label[0]) * 1000
+// Drawn in millimetres, so nothing is stretched once it wraps the bottle. behind: the label of the back, only ever a real one.
+export function drawLabel(c, b, x, y, S, image, T = S, behind = false) {
+  const l = look(b), f = l.f, { label, span, outline } = behind ? l.back : { label: f.label, span: f.span, outline: l.outline }, w = f.square > 2 ? 72 : span * f.r * 1000, h = (label[1] - label[0]) * 1000
   c.save(); c.translate(x, y); c.scale(S / w, T / h); c.beginPath(); c.rect(0, 0, w, h); c.clip()
   if (image) {
-    if (l.outline) { c.beginPath(); for (const line of l.outline) { line.forEach(([u, v], i) => c[i ? 'lineTo' : 'moveTo'](u * w, v * h)); c.closePath() } c.clip() }   // outside its shape there is only glass
+    if (outline) { c.beginPath(); for (const line of outline) { line.forEach(([u, v], i) => c[i ? 'lineTo' : 'moveTo'](u * w, v * h)); c.closePath() } c.clip() }   // outside its shape there is only glass
     c.drawImage(image, 0, 0, w, h); c.restore(); return
   }
   c.fillStyle = l.paper; c.fillRect(0, 0, w, h)

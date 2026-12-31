@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import type { BottleView, Category, Memory, MemoryEntry, Photo, Publication, Sharing } from './model.ts';
+import type { Bottle, BottleView, Category, Memory, MemoryEntry, Photo, Publication, Sharing } from './model.ts';
 import { bottleName, categories, displayDate, localDate, projectMemory } from './model.ts';
 import { BackLink, BottleArt, ConfirmDialog, FilePicker, Icon, PhotoImage, Photos, usePhotoUpload } from './ui.tsx';
 import { PlaceField } from './place/PlaceField.tsx';
 import { PlaceCard } from './place/PlaceMap.tsx';
 import { BottleChoiceError, DuplicateBottleError, MissingEntryError, matchingBottles, saveMemoryAndPublication } from './storage.ts';
 import type { CollectionStore, EditTarget } from './storage.ts';
+import { closeDraft, openDraft } from './drafts.ts';
 import type { Collection } from './pages.tsx';
 import { Camera } from './Camera.tsx';
 import { BottleImage } from './BottleImage.tsx';
@@ -16,6 +17,7 @@ import type { ScanKind, ScanPhotos } from './photos.ts';
 import { EditScanStrip, ScanStrip } from './ScanPhotos.tsx';
 import { useLabelReading } from './useLabelReading.ts';
 import { useSession } from './social/context.ts';
+import type { LabelDraft } from './useLabelReading.ts';
 import { meaning, words } from './social/words.ts';
 
 const defaultSharing: Sharing = { audience: 'followers', precision: 'none' };
@@ -25,8 +27,15 @@ function field(data: FormData, name: string) {
   return String(data.get(name) ?? '').trim();
 }
 
-/** Pictures of a scan left halfway, for example by going back. The next scan goes on from here. */
-let unfinished: ScanPhotos = {};
+type RecordDraft = { memory: Memory; sharing: Sharing; share: boolean };
+/** A scan or an edit left halfway. The next one goes on from here. */
+type BottleDraft = {
+  id: string; photos: ScanPhotos; scanned: boolean; fields: Record<string, string>; choice?: string | null;
+  look: Pick<Bottle, 'appearance' | 'backRead'>; record: Partial<RecordDraft>; label: Partial<LabelDraft>;
+};
+/** What the user sees of a saved bottle: its look may be read meanwhile. */
+const written = ({ product, edition, variant, bottle }: BottleView) =>
+  JSON.stringify([product, edition, variant, bottle.photo?.id, bottle.labels?.front?.id, bottle.labels?.back?.id]);
 
 async function showSaved(refresh: () => Promise<void>, route: string, destination: string) {
   // The write committed. Retry only the read, then let startup reopen the store if necessary.
@@ -46,40 +55,58 @@ export function BottleForm({ existing, collection, store, refresh }: {
   existing?: BottleView; collection?: Collection; store: CollectionStore; refresh: () => Promise<void>;
 }) {
   const { account } = useSession();
-  const [id] = useState(() => existing?.bottle.id ?? crypto.randomUUID());
-  const [photos, setPhotos] = useState<ScanPhotos>(() => existing ? { ...existing.bottle.labels, whole: existing.bottle.photo } : unfinished);
+  const draftKey = existing ? `bottle|${existing.bottle.id}` : 'scan';
+  const [kept] = useState(() => openDraft<BottleDraft>(draftKey, existing && written(existing)));
+  const [id] = useState(() => existing?.bottle.id ?? (kept.id ??= crypto.randomUUID()));
+  const [photos, setPhotos] = useState<ScanPhotos>(() => kept.photos ?? (existing ? { ...existing.bottle.labels, whole: existing.bottle.photo } : {}));
+  /** What was in the fields, for the first time they are shown. */
+  const [fields] = useState(kept.fields);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [scanned, setScanned] = useState(Boolean(existing));
+  const [scanned, setScanned] = useState(Boolean(existing ?? kept.scanned));
   /** 'scan' asks for the three pictures; a kind takes only that one again. */
-  const [camera, setCamera] = useState<'scan' | ScanKind | undefined>(existing ? undefined : 'scan');
+  const [camera, setCamera] = useState<'scan' | ScanKind | undefined>(scanned ? undefined : 'scan');
   const [leaving, setLeaving] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const [photoError, setPhotoError] = useState('');
   const [draft, setDraft] = useState<BottleView>();
-  const [choice, setChoice] = useState<string | null>();
-  const record = useMemoryDraft(id);
+  const [choice, setChoice] = useState(kept.choice);
+  const record = useMemoryDraft(id, kept.record ??= {});
   const { memory } = record;
   const { bottle, product, edition, variant, geometry } = existing ?? {};
   const detail = `#/ampolla/${id}`;
   const form = useRef<HTMLFormElement>(null);
-  const look = useLook(photos, !camera, bottle);
+  const { look, appearance, backRead } = useLook(photos, !camera, kept.photos ? kept.look : bottle);
   /** What the drawing shows: not every letter that is typed. */
   const [drawn, setDrawn] = useState(existing);
   const label = useLabelReading({
-    form, photos, active: !existing && !camera, bottles: collection?.bottles ?? [], look,
-    onFill: () => { const view = readBottle(new FormData(form.current!)); setDraft(view); setDrawn(view); setChoice(undefined); },
+    form, photos, active: !existing && !camera, bottles: collection?.bottles ?? [], look, draft: kept.label ??= {},
+    onFill: () => { const view = readBottle(readFields(form.current!)); setDraft(view); setDrawn(view); setChoice(undefined); },
   });
+  useEffect(() => {
+    if (!fields || !form.current) return;
+    const view = readBottle(new FormData(form.current));
+    setDrawn(view);
+    if (collection) setDraft(view);
+  }, []);
+  useEffect(() => { kept.choice = choice; }, [choice]);
+  useEffect(() => { if (appearance) kept.look = { appearance, backRead }; else delete kept.look; }, [appearance, backRead]);
   useEffect(() => camera ? holdLooks() : undefined, [camera]);
   const matches = draft && collection ? matchingBottles(draft, collection.bottles, label.similar) : undefined;
 
   function addPhoto(kind: ScanKind, photo?: Photo) {
-    setPhotos((current) => ({ ...current, [kind]: photo }));
-    if (!scanned) unfinished = { ...unfinished, [kind]: photo };
+    kept.photos = { ...kept.photos ?? photos, [kind]: photo };
+    setPhotos(kept.photos);
+  }
+
+  function readFields(from: HTMLFormElement) {
+    const data = new FormData(from);
+    kept.fields = Object.fromEntries([...data].map(([name, value]) => [name, String(value)]));
+    return data;
   }
 
   function finishScan() {
-    unfinished = {};
+    kept.scanned = true;
     setScanned(true);
     setCamera(undefined);
   }
@@ -113,7 +140,7 @@ export function BottleForm({ existing, collection, store, refresh }: {
         volume: field(data, 'volume') ? Number(field(data, 'volume')) : undefined,
         abv: field(data, 'abv') ? Number(field(data, 'abv')) : undefined,
       },
-      bottle: { id, variantId, addedAt: bottle?.addedAt ?? new Date().toISOString(), photo: photos.whole, appearance: look, favorite: bottle?.favorite,
+      bottle: { id, variantId, addedAt: bottle?.addedAt ?? new Date().toISOString(), photo: photos.whole, appearance, backRead, favorite: bottle?.favorite,
         labels: photos.front || photos.back ? { front: photos.front, back: photos.back } : undefined },
       geometry,
     };
@@ -152,15 +179,17 @@ export function BottleForm({ existing, collection, store, refresh }: {
       setBusy(false);
       return;
     }
+    closeDraft(draftKey);
     await showSaved(refresh, route, existing ? detail : `#/record/${memory.id}`);
   }
 
   return <>
     {camera && <Camera photos={photos} only={camera === 'scan' ? undefined : camera} onPhoto={addPhoto} onDone={finishScan} onClose={closeCamera} />}
     {leaving && <ConfirmDialog label="Surt" question="Si surts ara, es perdran les fotos que has fet."
-      onConfirm={() => { unfinished = {}; location.hash = '#/inici'; }} onClose={() => setLeaving(false)} />}
+      onConfirm={() => { closeDraft(draftKey); location.hash = '#/inici'; }} onClose={() => setLeaving(false)} />}
     {scanned && <section className="narrow" hidden={Boolean(camera)}>
-      {existing && <BackLink href={detail} />}
+      {existing ? <span onClick={() => closeDraft(draftKey)}><BackLink href={detail} /></span>
+        : <a className="back-link" href="#/inici" aria-label="Torna" onClick={(event) => { event.preventDefault(); if (!busy) setLeaving(true); }}><Icon name="back" /></a>}
       <h1>{existing ? 'Edita l’ampolla' : 'Escaneja'}</h1>
       <form ref={form} className="editor" onSubmit={submit} onInvalid={(event) => {
         const details = (event.target as HTMLElement).closest('details');
@@ -169,9 +198,10 @@ export function BottleForm({ existing, collection, store, refresh }: {
         const changed = event.target as EventTarget;
         if (!(changed instanceof HTMLInputElement || changed instanceof HTMLSelectElement) || !changed.name) return;
         label.touch(changed.name);
-        if (changed.name === 'category') setDrawn(readBottle(new FormData(event.currentTarget)));
+        const data = readFields(event.currentTarget);
+        if (changed.name === 'category') setDrawn(readBottle(data));
         if (collection && ['name', 'producer', 'edition', 'vintage', 'volume', 'category', 'abv'].includes(changed.name)) {
-          setDraft(readBottle(new FormData(event.currentTarget)));
+          setDraft(readBottle(data));
           setChoice(undefined);
         }
       }}>
@@ -196,27 +226,27 @@ export function BottleForm({ existing, collection, store, refresh }: {
           {photoError && <p role="alert">{photoError}</p>}
         </div>
         {!existing && <h2>Ampolla</h2>}
-        <label><span>Nom{mark('name')}</span> <input required name="name" defaultValue={product?.name} maxLength={100}
+        <label><span>Nom{mark('name')}</span> <input required name="name" defaultValue={fields?.name ?? product?.name} maxLength={100}
           onChange={(event) => event.currentTarget.setCustomValidity('')} /></label>
         {suggestions('name', 'Nom')}
-        <label><span>Marca{mark('producer')}</span> <input name="producer" defaultValue={product?.producer} maxLength={100} /></label>
+        <label><span>Marca{mark('producer')}</span> <input name="producer" defaultValue={fields?.producer ?? product?.producer} maxLength={100} /></label>
         {suggestions('producer', 'Marca')}
-        <details className="editor-details" open={existing ? true : undefined}>
+        <details className="editor-details" open={existing || (fields && ['category', 'origin', 'edition', 'vintage', 'volume', 'abv'].some((name) => fields[name])) ? true : undefined}>
           <summary>Més dades de l’ampolla</summary>
           <div className="fields">
-            <label><span>Categoria{mark('category')}</span> <select name="category" defaultValue={product?.category ?? ''}>
+            <label><span>Categoria{mark('category')}</span> <select name="category" defaultValue={fields?.category ?? product?.category ?? ''}>
               <option value="">Sense especificar</option>
               {Object.entries(categories).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
             </select></label>
-            <label><span>Regió d’origen{mark('origin')}</span> <input name="origin" defaultValue={product?.origin} maxLength={100} /></label>
+            <label><span>Regió d’origen{mark('origin')}</span> <input name="origin" defaultValue={fields?.origin ?? product?.origin} maxLength={100} /></label>
           </div>
           <div className="fields">
-            <label>Edició <input name="edition" defaultValue={edition?.name} maxLength={80} /></label>
-            <label><span>Anyada{mark('vintage')}</span> <input name="vintage" type="number" min="1" max="9999" defaultValue={edition?.vintage} /></label>
+            <label>Edició <input name="edition" defaultValue={fields?.edition ?? edition?.name} maxLength={80} /></label>
+            <label><span>Anyada{mark('vintage')}</span> <input name="vintage" type="number" min="1" max="9999" defaultValue={fields?.vintage ?? edition?.vintage} /></label>
           </div>
           <div className="fields">
-            <label><span>Volum (ml){mark('volume')}</span> <input name="volume" type="number" min="1" step="1" defaultValue={variant?.volume} /></label>
-            <label><span>Graduació (% vol.){mark('abv')}</span> <input name="abv" type="number" min="0" max="100" step="0.1" defaultValue={variant?.abv} /></label>
+            <label><span>Volum (ml){mark('volume')}</span> <input name="volume" type="number" min="1" step="1" defaultValue={fields?.volume ?? variant?.volume} /></label>
+            <label><span>Graduació (% vol.){mark('abv')}</span> <input name="abv" type="number" min="0" max="100" step="0.1" defaultValue={fields?.abv ?? variant?.abv} /></label>
           </div>
         </details>
         {!existing && <><h2>Record</h2><MemoryFields record={record}
@@ -234,7 +264,7 @@ export function BottleForm({ existing, collection, store, refresh }: {
     const ids = { variantId: `${id}-variant`, editionId: `${id}-edition`, productId: `${id}-product` };
     const view = drawn ?? { bottle: { id, variantId: ids.variantId, addedAt: '' }, product: { id: ids.productId, name: '' },
       edition: { id: ids.editionId, productId: ids.productId }, variant: { id: ids.variantId, editionId: ids.editionId } };
-    return { ...view, bottle: { ...view.bottle, photo: photos.whole, labels: { front: photos.front }, appearance: look } };
+    return { ...view, bottle: { ...view.bottle, photo: photos.whole, labels: { front: photos.front }, appearance } };
   }
 
   function suggestions(target: 'name' | 'producer', title: string) {
@@ -256,14 +286,19 @@ export function BottleForm({ existing, collection, store, refresh }: {
   }
 }
 
-function useMemoryDraft(bottleId: string, existing?: MemoryEntry, publication?: Publication) {
-  const [memory, setMemory] = useState<Memory>(() => existing ?? {
+function useMemoryDraft(bottleId: string, kept: Partial<RecordDraft>, existing?: MemoryEntry, publication?: Publication) {
+  const [memory, setMemory] = useState<Memory>(() => kept.memory ?? existing ?? {
     id: crypto.randomUUID(), bottleId, title: '', comment: '', date: localDate(),
     place: { region: '', exact: '' }, photos: [],
   });
   const savedSharing = existing?.pending ? existing.pending.sharing : publication?.sharing;
-  const [sharing, setSharing] = useState(savedSharing ?? defaultSharing);
-  const [share, setShare] = useState(Boolean(savedSharing));
+  const [sharing, setSharing] = useState(kept.sharing ?? savedSharing ?? defaultSharing);
+  const [share, setShare] = useState(kept.share ?? Boolean(savedSharing));
+  // Only what the user changes: an untouched form starts afresh.
+  const [first] = useState({ memory, sharing, share });
+  useEffect(() => {
+    if (memory !== first.memory || sharing !== first.sharing || share !== first.share) Object.assign(kept, { memory, sharing, share });
+  }, [memory, sharing, share]);
   const photoUpload = usePhotoUpload((additional) =>
     setMemory((value) => ({ ...value, photos: [...value.photos, ...additional] })));
   return { memory, setMemory, sharing, setSharing, share, setShare, ...photoUpload };
@@ -277,7 +312,9 @@ export function MemoryForm({ view, existing, publication, store, refresh }: {
   view: BottleView; existing?: MemoryEntry; publication?: Publication; store: CollectionStore; refresh: () => Promise<void>;
 }) {
   const { account } = useSession();
-  const record = useMemoryDraft(view.bottle.id, existing, publication);
+  const draftKey = existing ? `record|${existing.id}` : `new-record|${view.bottle.id}`;
+  const [kept] = useState(() => openDraft<RecordDraft>(draftKey, existing && JSON.stringify([existing, publication?.sharing])));
+  const record = useMemoryDraft(view.bottle.id, kept, existing, publication);
   const { memory, preparing, share, sharing } = record;
   const [editing] = useState<EditTarget | undefined>(() => {
     if (!existing) return;
@@ -302,11 +339,13 @@ export function MemoryForm({ view, existing, publication, store, refresh }: {
       setBusy(false);
       return;
     }
+    closeDraft(draftKey);
     await showSaved(refresh, route, `#/record/${memory.id}`);
   }
 
   return <section className="narrow">
-    <BackLink href={existing ? `#/record/${existing.id}` : `#/ampolla/${view.bottle.id}`} />
+    {/* Going back from what is already saved leaves it as it was. A new one is kept. */}
+    <span onClick={existing && (() => closeDraft(draftKey))}><BackLink href={existing ? `#/record/${existing.id}` : `#/ampolla/${view.bottle.id}`} /></span>
     <h1>{existing ? 'Edita el record' : 'Nou record'}</h1>
     <div className="form-bottle"><span className="mini-bottle"><BottleArt view={view} /></span><strong>{bottleName(view)}</strong></div>
     <form className="editor" onSubmit={submit}>

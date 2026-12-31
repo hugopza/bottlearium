@@ -13,3 +13,9 @@ export const toDrawing = ({ bottle, product, edition, geometry }: BottleView): C
 
 /** The photos are still being read. Afterwards there is always an appearance, even an empty one. */
 export const isBeingRead = ({ bottle }: BottleView) => !bottle.appearance && !examples.has(bottle.id) && Boolean(bottle.photo ?? bottle.labels?.front);
+
+/** The drawing can already be shown, but the photo of the back is still to be looked at. */
+export const lacksBack = (view: BottleView) => {
+  const { labels, backRead, appearance } = view.bottle;
+  return Boolean(labels?.back) && !isBeingRead(view) && (backRead ? backRead !== labels!.back!.id : !appearance?.backLabel);
+};

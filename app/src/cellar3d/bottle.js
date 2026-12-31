@@ -42,13 +42,14 @@ export function sweep(f, { from = 0, to = f.h, span = Math.PI * 2, offset = 0, s
 }
 
 // Dark glass holds its drink out of sight; clear glass needs a separate liquid.
-export function parts({ f, clear, stopper }, segs = 48) {
+export function parts({ f, clear, stopper, back }, segs = 48, behind = false) {
   const { capFrom } = f
   const p = {
     glass: sweep(f, { segs, to: capFrom + .002, caps: true }),
     cap: sweep(f, { segs, from: capFrom, offset: stopper ? .0045 : f.side ? .0003 : .0007, caps: true, lip: !stopper }),
     label: sweep(f, { segs: Math.ceil(segs * .6), from: f.label[0], to: f.label[1], span: f.span, offset: .0004 }),
   }
+  if (behind && back) p.back = sweep(f, { segs: Math.ceil(segs * .6), from: back.label[0], to: back.label[1], span: back.span, offset: .0004 }).rotateY(Math.PI)
   if (clear) p.liquid = sweep(f, { segs, from: .009, to: f.level, offset: -.0011, caps: true })
   return p
 }

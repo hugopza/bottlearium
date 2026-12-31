@@ -2,8 +2,11 @@ export type CellarShape = 'bordeaux' | 'burgundy' | 'sparkling' | 'round' | 'squ
 export type CellarCategory = 'red' | 'white' | 'sparkling' | 'whisky' | 'rum' | 'gin' | 'tequila' | 'vodka' | 'brandy' | 'beer' | 'other';
 
 /** What was read from the real bottle. Fractions of its height; the label image is unrolled and `width` is the share of the body it covers seen from the front. */
+export type CellarLabel = { id?: string; blob: Blob; bottom: number; top: number; width: number; outline?: readonly (readonly (readonly [number, number])[])[] };
 export type CellarAppearance = {
-  label?: { id?: string; blob: Blob; bottom: number; top: number; width: number };
+  label?: CellarLabel;
+  /** The one on the opposite side, only seen while inspecting. Without it there is only glass. */
+  backLabel?: CellarLabel;
   profile?: readonly (readonly [number, number])[];
   glass?: string;
   capsule?: string;
@@ -55,6 +58,8 @@ export type Cellar = {
   /** Opens the given (or selected) bottle under studio light. */
   inspect(id?: string): boolean;
   rotate(angle: number): void;
+  /** Half a turn while inspecting: to the back, or to the front again. */
+  turn(): void;
   /** One step back: inspection, rack, previous spot. false when there is nothing to undo. */
   back(): boolean;
   dispose(): void;
