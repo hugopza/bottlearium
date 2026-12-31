@@ -132,7 +132,10 @@ dialog.sheet { width: min(420px, 100vw - 16px); max-width: none; max-height: cal
 .shelf-track li { flex: 0 0 var(--step); scroll-snap-align: center; }
 .shelf-track a { display: flex; justify-content: center; align-items: flex-end; height: 100%; -webkit-tap-highlight-color: transparent; }
 .shelf-track a:focus-visible { outline-offset: -4px; border-radius: 14px; }
-.shelf-track .bottle-image { height: 206px; transform: scale(calc(.76 + .24 * var(--near, 0))); transform-origin: 50% 100%; filter: drop-shadow(3px 2px 4px #0004); }
+.shelf-track .bottle-image { height: 206px; transform: scale(calc(.76 + .24 * var(--near, 0))); transform-origin: 50% 100%; }
+/* Only where the bottle touches the wood. */
+.shelf-track a { position: relative; }
+.shelf-track a::before { content: ""; position: absolute; bottom: -4px; left: 50%; width: 58px; height: 9px; transform: translateX(-50%) scale(calc(.76 + .24 * var(--near, 0))); background: radial-gradient(closest-side, #1a0d0599, #1a0d0500); }
 .plank { position: relative; height: 14px; background: linear-gradient(#a87a52, #8a5f3e 22%, #6d4a2e); box-shadow: 0 8px 14px #0003; }
 .shelf-name { display: grid; justify-items: center; align-content: start; gap: 1px; min-height: 66px; padding: 18px var(--gutter) 0; text-align: center; animation: appear .22s; }
 .shelf-name strong { max-width: 100%; font: 400 1.14rem/1.25 var(--serif); letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
