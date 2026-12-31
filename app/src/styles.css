@@ -151,6 +151,15 @@ select {
 
 .detail-art { height: clamp(300px, 88vw, 400px); display: grid; place-items: center; background: linear-gradient(#f3efe5, #e9e2d3); border-radius: 26px; padding: 24px; margin-bottom: 18px; overflow: hidden; }
 .detail-art .bottle-image { filter: drop-shadow(0 12px 14px #0004); }
+/* The bottle turns under the finger. The whole panel takes the drag; the page still scrolls up and down from it. */
+.bottle-turn { place-self: stretch; margin: -24px; padding: 24px; min-height: 0; display: grid; place-items: center; border-radius: inherit; overflow: hidden; cursor: grab; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.bottle-turn:focus-visible { outline-offset: -6px; }
+.bottle-turn .bottle-image { transition: transform .3s; }
+.bottle-turn :is(canvas, .glass), .bottle-turn .live img { opacity: 0; }
+.bottle-turn .live :is(canvas, .glass) { opacity: 1; }
+.bottle-turn .whole { transition: opacity .16s; }
+.bottle-turn .live:has(.whole) img { transition: opacity 0s .16s; }
+@media (prefers-reduced-motion: reduce) { .bottle-turn * { transition: none !important; } }
 .producer { margin-top: -7px; }
 .narrow .actions { margin-block: 15px; }
 .record-section { margin: 24px 0 18px; }
@@ -177,8 +186,7 @@ body:has(.cellar-3d) :is(.site-header, .site-nav, .page-title) { display: none; 
   padding: 10px 10px 10px 16px; display: flex; align-items: center; gap: 10px;
   background: #fffdf8d9; -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
 }
-.cellar-name { flex: 1; min-width: 0; min-height: 44px; padding: 0; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.cellar-actions strong { font-size: .92rem; line-height: 1.25; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.cellar-actions strong { flex: 1; min-width: 0; font-size: .92rem; line-height: 1.25; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .cellar-actions .actions { flex: none; flex-wrap: nowrap; gap: 6px; }
 
 .scan-panel { margin-bottom: 20px; }

@@ -8,7 +8,7 @@ import { isBeingRead, toDrawing } from '../src/bottleLook.ts'
 import { drawLabel } from '../src/cellar3d/labels.js'
 import { exampleBottles } from '../src/examples.ts'
 import { examplePeople } from '../src/social/examples.ts'
-import { frame, keyOf, outline, readyName } from '../src/cellar3d/portraits.js'
+import { bare, frame, keyOf, outline, readyName } from '../src/cellar3d/portraits.js'
 import { outlineTable } from '../src/cellar3d/portrait.js'
 import { SHAPES, radiusAt } from '../src/cellar3d/shapes.js'
 
@@ -101,4 +101,11 @@ test('only the examples get an invented label; a bottle of the user shows plain 
 test('a bottle waits only while its photos are being read', () => {
   const view = bottle => ({ ...exampleBottles[0], bottle: { id: 'mine', variantId: 'v', addedAt: '', ...bottle } }), photo = { id: 'p', blob: new Blob(['x']) }
   assert.deepEqual([{}, { photo }, { labels: { front: photo } }, { photo, appearance: {} }].map(b => isBeingRead(view(b))), [false, true, true, false])
+})
+
+test('one picture of the glass serves every label, and never mixes with the pictures that have one', () => {
+  const label = { id: 'a', blob: new Blob(['x']), bottom: .2, top: .5, width: .8 }, bottle = { name: 'a', category: 'red', appearance: { glass: '#202010', label } }
+  const [key, plain] = bare(bottle); assert.equal(plain.appearance.label, undefined); assert.equal(plain.appearance.glass, '#202010'); assert.equal(bottle.appearance.label, label)
+  assert.equal(bare({ ...bottle, appearance: { ...bottle.appearance, label: { ...label, id: 'b' }, backLabel: label } })[0], key)
+  assert.notEqual(bare({ ...bottle, appearance: { ...bottle.appearance, glass: '#303010' } })[0], key); assert.notEqual(keyOf(plain), key)
 })

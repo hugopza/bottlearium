@@ -25,20 +25,20 @@ const soft = wide => THREE.ShaderChunk.envmap_physical_pars_fragment.replace('#i
 const NV = 'float nv = saturate( dot( normal, geometryViewDir ) );'
 const LUM = 'vec3( .2126, .7152, .0722 )'
 
-function patch(m, name, reps, cutout) {
+function patch(m, name, reps, studio) {
   m.onBeforeCompile = s => {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + VERT).replace('#include <project_vertex>', VMAIN)
-    s.fragmentShader = s.fragmentShader.replace('#include <envmap_physical_pars_fragment>', soft(cutout) + '\n' + FRAG)
+    s.fragmentShader = s.fragmentShader.replace('#include <envmap_physical_pars_fragment>', soft(studio) + '\n' + FRAG)
     for (const [a, b] of reps) s.fragmentShader = s.fragmentShader.replace(a, b)
   }
   m.customProgramCacheKey = () => name
   return m
 }
-// cutout: the bottle alone over a transparent page, so pale glass and drinks let some of the page through.
-export function bottleMaterials(studio, cutout = false) {
-  const side = (studio ? 's' : 'r') + (cutout ? 'c' : ''), see = a => cutout ? [['#include <opaque_fragment>', `diffuseColor.a = ${a};\n#include <opaque_fragment>`]] : [], std = o => new THREE.MeshStandardMaterial(o), glassy = (m, name, reps) => patch(m, name, reps, cutout)
+// studio: the bottle alone over a transparent page, so pale glass and drinks let some of the page through.
+export function bottleMaterials(studio = false) {
+  const side = studio ? 's' : 'r', see = a => studio ? [['#include <opaque_fragment>', `diffuseColor.a = ${a};\n#include <opaque_fragment>`]] : [], std = o => new THREE.MeshStandardMaterial(o), glassy = (m, name, reps) => patch(m, name, reps, studio)
   return {
-    dark: glassy(std({ transparent: cutout, roughness: studio ? .05 : .2, envMapIntensity: studio ? 1 : 1.1 }), 'dark' + side, [['#include <lights_fragment_end>', `#include <lights_fragment_end>
+    dark: glassy(std({ transparent: studio, roughness: studio ? .05 : .2, envMapIntensity: studio ? 1 : 1.1 }), 'dark' + side, [['#include <lights_fragment_end>', `#include <lights_fragment_end>
       ${NV} float wet = 1. - smoothstep( vForm.x - .001, vForm.x, vP.y );
       reflectedLight.indirectDiffuse *= .02;
       float open = 1. - smoothstep( 20., 60., vSoak.y ), rise = clamp( vP.y / vForm.x, 0., 1. );   // open: pale drink, light crosses the bottle
@@ -54,14 +54,14 @@ export function bottleMaterials(studio, cutout = false) {
       reflectedLight.indirectDiffuse *= 0.; vec3 seen = behind( 1.5, 0. );
       totalEmissiveRadiance += seen * vec3( .80, .86, .82 ) * mix( 1., .55, pow( 1. - nv, 2. ) ) * mix( 1., .35 + .5 * smoothstep( .0, .011, vP.y ), base );`],
       ['#include <opaque_fragment>', `diffuseColor.a = saturate( .015 + .8 * pow( 1. - nv, 2.6 ) + .7 * base + dot( totalSpecular, ${LUM} ) );\n#include <opaque_fragment>`]]),
-    liquid: glassy(std({ transparent: cutout, roughness: .06, envMapIntensity: 1 }), 'liquid' + side, [['#include <lights_fragment_end>', `#include <lights_fragment_end>
+    liquid: glassy(std({ transparent: studio, roughness: .06, envMapIntensity: 1 }), 'liquid' + side, [['#include <lights_fragment_end>', `#include <lights_fragment_end>
       ${NV} float top = smoothstep( vForm.x - .0026, vForm.x - .0008, vP.y ), up = step( .9, vN.y );
       reflectedLight.indirectDiffuse *= 0.; reflectedLight.indirectSpecular *= .2 + .8 * up;
       vec3 deep = behind( 2.5, ${studio ? '1.' : '.4'} ); float q = vSoak.w, across = q > 0. ? abs( abs( vN.x ) > abs( vN.z ) ? vP.z : vP.x ) / q : 0.;
       float height = clamp( ( vP.y - .009 ) / ( vForm.x - .009 ), 0., 1. );             // light pools low and in the middle, corners go deep
       deep = pow( deep, vec3( 1. ) + vec3( .10, .32, .5 ) * ( pow( across, 4. ) * 1.6 + height * .9 ) ) * ( 1.12 - .30 * height - .30 * pow( across, 5. ) );
       totalEmissiveRadiance += deep * mix( .5, 1., smoothstep( .0, .45, nv ) ) * mix( 1., .5, top * ( 1. - up ) ) * mix( 1., .8, smoothstep( .03, .009, vP.y ) );`], ...see( '1. - .7 * exp( - max( vSoak.r, max( vSoak.g, vSoak.b ) ) * .07 )' )]),
-    cap: glassy(std({ roughness: .44, metalness: studio ? .35 : .25, envMapIntensity: studio ? 1.3 : 1 }), cutout ? 'capc' : 'cap', [['#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+    cap: glassy(std({ roughness: .44, metalness: studio ? .35 : .25, envMapIntensity: studio ? 1.3 : 1 }), 'cap' + side, [['#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       if ( vForm.x > 0. ) { // tin capsule: two pressed rings, a side pleat and faint creases
         float y = vP.y - vForm.y, a = atan( vP.x, - vP.z ), g = 0.;
         for ( int i = 0; i < 2; i ++ ) { float u = ( y + .0205 + float( i ) * .0032 ) / .0006; g += u * exp( - u * u ) * .9; }
@@ -73,33 +73,33 @@ export function bottleMaterials(studio, cutout = false) {
       }`], ['#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\nmetalnessFactor = max( metalnessFactor, vForm.x - 1. );`], ['#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\nroughnessFactor += .02 * sin( vP.y * 700. + 4. * sin( atan( vP.x, vP.z ) * 6. ) );`]]),
   }
 }
-export function labelMaterial(map, cols, studio, cutout = false) {
-  const m = new THREE.MeshStandardMaterial({ map, roughness: .85, envMapIntensity: studio ? 1.15 : .8, alphaTest: .5 })   // labels cut to a shape
+export function labelMaterial(map, cols) {
+  const m = new THREE.MeshStandardMaterial({ map, roughness: .85, envMapIntensity: .8, alphaTest: .5 })   // labels cut to a shape
   m.onBeforeCompile = s => {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float cell; uniform float cols;')
       .replace('#include <uv_vertex>', '#include <uv_vertex>\nfloat row = floor( ( cell + .5 ) / cols ); vMapUv = ( vec2( cell - row * cols, cols - 1. - row ) + mix( vec2( .004 ), vec2( .996 ), uv ) ) / cols;')
-    if (cutout) s.fragmentShader = s.fragmentShader.replace('#include <envmap_physical_pars_fragment>', soft(true))
     s.uniforms.cols = { value: cols }
   }
-  m.customProgramCacheKey = () => cutout ? 'labelc' : 'label'
+  m.customProgramCacheKey = () => 'label'
   return m
 }
 
 // list: [{ l: look, m: Matrix4 }] -> one draw per shape and part. Owns its geometries, not the materials.
-// back: material of the labels behind; without it they are left out, as on the shelves, where nobody sees them.
-export function buildBottles(list, mats, label, segs, back) {
+// Without a material for the labels they are left out.
+export function buildBottles(list, mats, label, segs) {
   const group = new THREE.Group(), kinds = new Map()
   list.forEach((b, cell) => { const k = b.l.f.side || b.l.image || b.l.f.capFrom !== b.l.f.usual ? cell : `${b.l.shape}:${b.l.clear}:${b.l.stopper}`; kinds.has(k) || kinds.set(k, []); kinds.get(k).push({ ...b, cell }) })
   const inst = (own, size, fn) => new THREE.InstancedBufferAttribute(new Float32Array(own.flatMap(fn)), size)
   for (const own of kinds.values()) {
-    const { clear, stopper, f } = own[0].l, P = parts(own[0].l, segs, !!back), color = new THREE.Color()
+    const { clear, stopper, f } = own[0].l, P = parts(own[0].l, segs), color = new THREE.Color()
     for (const part in P) {
-      const g = P[part], im = new THREE.InstancedMesh(g, part === 'label' ? label : part === 'back' ? back : part === 'glass' ? (clear ? mats.clear : mats.dark) : mats[part], own.length)
+      if (part === 'label' && !label) continue
+      const g = P[part], im = new THREE.InstancedMesh(g, part === 'label' ? label : part === 'glass' ? (clear ? mats.clear : mats.dark) : mats[part], own.length)
       own.forEach((b, i) => {
         im.setMatrixAt(i, b.m)
         if (part === 'cap') im.setColorAt(i, color.set(b.l.cap)); else if (part === 'glass' && !clear) im.setColorAt(i, color.setRGB(...b.l.glass))
       })
-      if (part === 'label' || part === 'back') g.setAttribute('cell', inst(own, 1, b => [b.cell]))
+      if (part === 'label') g.setAttribute('cell', inst(own, 1, b => [b.cell]))
       else {
         g.setAttribute('soak', inst(own, 4, b => part === 'glass' && clear ? [0, 0, 0, f.square > 2 ? f.r : 0] : [...b.l.soak.map(v => v * (b.l.rich ?? 1)), f.square > 2 ? f.r - .001 : 0]))
         g.setAttribute('form', inst(own, 2, b => part === 'cap' ? [stopper ? 0 : 1 + b.l.metal * .9, f.h] : [f.level, f.h]))

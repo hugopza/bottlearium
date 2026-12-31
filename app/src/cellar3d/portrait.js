@@ -1,4 +1,5 @@
 import { drawLabel, openLabel } from './labels.js'
+import { LIGHT, SHOULDER } from './light.js'
 import { look } from './look.js'
 import { frame, TILT } from './portraits.js'
 import { radiusAt } from './shapes.js'
@@ -28,25 +29,7 @@ float inner( vec3 p, float q, vec4 s ) { return max( ( q - s.z ) / sqrt( 1. + s.
 vec3 turned( vec3 p, float n, float slope ) { vec3 g = n > 2. ? vec3( sign( p.x ) * pow( abs( p.x ) + 1e-6, n - 1. ), 0., sign( p.z ) * pow( abs( p.z ) + 1e-6, n - 1. ) ) : vec3( p.x, 0., p.z ); g = normalize( g + vec3( 1e-9 ) ); return normalize( vec3( g.x, -slope, g.z ) ); }
 vec3 under( vec3 p, float q ) { float d = ( punt( q + 1e-4 ) - punt( q - 1e-4 ) ) / 2e-4; return normalize( vec3( p.x / max( q, 1e-5 ) * d, -1., p.z / max( q, 1e-5 ) * d ) ); }
 
-// ---- light: two softboxes, a pale wall behind and black flags that draw the edges
-float box( vec3 o, vec3 d, vec3 c, vec2 half_, float soft, float blur, float inner_ ) {
-  vec3 n = normalize( vec3( 0., .15, 0. ) - c ), r = normalize( cross( vec3( 0., 1., 0. ), n ) ), u = cross( n, r ); float t = dot( c - o, n ) / dot( d, n ); if ( t < 0. || dot( d, n ) > 0. ) return 0.;
-  vec3 h = o + d * t - c; vec2 e = abs( vec2( dot( h, r ), dot( h, u ) ) ), w = vec2( soft, .05 ) + blur * t; vec2 k = smoothstep( half_ + w, half_ - w, e ) * half_ / max( half_, w * .8 );
-  return k.x * k.y * mix( inner_, 1., smoothstep( half_.x, 0., e.x ) );
-}
-const vec3 KEY = vec3( -.80, .32, .62 ), RIM = vec3( .86, .30, .10 );
-vec3 light( vec3 o, vec3 d, float blur ) {
-  float back = smoothstep( -.05, .75, -d.z ), aside = abs( d.x );
-  float glow = exp( - 4.2 * ( d.x - .14 ) * ( d.x - .14 ) - .9 * d.y * d.y ) * mix( .62, 1.12, smoothstep( -.02, .24, o.y ) );
-  vec3 c = mix( vec3( .17, .165, .16 ) * ( .7 + 1.6 * smoothstep( .1, .9, d.y ) + 1.8 * smoothstep( .1, .7, d.x ) ), vec3( 1.62, 1.58, 1.50 ) * glow, back ) * mix( 1., .06, smoothstep( .30 - blur, .80 + blur, aside ) );
-  c = mix( c, vec3( .95, .92, .87 ), smoothstep( .3, .9, -d.y ) );
-  c += vec3( 1., .985, .96 ) * 10. * box( o, d, KEY, vec2( .17, .66 ), .11, blur, .30 );
-  c += vec3( 1., .97, .93 ) * 8. * box( o, d, RIM, vec2( .07, .66 ), .05, blur, .5 );
-  return c;
-}
-// What a matt surface receives: about 1 when it looks at the camera.
-vec3 matt( vec3 p, vec3 n ) { return vec3( .50 + .10 * n.y ) + vec3( 1., .985, .965 ) * ( .66 * max( 0., dot( n, normalize( KEY - p + vec3( .25, 0., .25 ) ) ) ) + .14 * max( 0., dot( n, normalize( RIM - p ) ) ) ); }
-float fresnel( float c, float ratio ) { float k = 1. - ratio * ratio * ( 1. - c * c ); if ( k < 0. ) return 1.; k = sqrt( k ); float a = ( ratio * c - k ) / ( ratio * c + k ), b = ( c - ratio * k ) / ( c + ratio * k ); return .5 * ( a * a + b * b ); }
+${LIGHT}float fresnel( float c, float ratio ) { float k = 1. - ratio * ratio * ( 1. - c * c ); if ( k < 0. ) return 1.; k = sqrt( k ); float a = ( ratio * c - k ) / ( ratio * c + k ), b = ( c - ratio * k ) / ( c + ratio * k ); return .5 * ( a * a + b * b ); }
 
 vec4 sheet( vec3 p ) { if ( p.y < label.x || p.y > label.y ) return vec4( 0. ); float a = square > 2. ? p.x / label.z : atan( p.x, p.z ) / label.z; if ( abs( a ) > 1. || p.z < 0. ) return vec4( 0. ); vec2 at = vec2( a * .5 + .5, ( p.y - label.x ) / ( label.y - label.x ) ); if ( textureLod( paper, at, 0. ).a < .5 ) return vec4( 0. ); vec4 c = texture( paper, at, -.7 );
   c.rgb = max( c.rgb + .7 * dot( c.rgb - texture( paper, at, 1.6 ).rgb, vec3( .2126, .7152, .0722 ) ), 0. ); return c; }                    // small print stays crisp when the bottle is small; same hues
@@ -129,11 +112,10 @@ void main() {
     vec2 s = mix( view.xz, view.yw, v ); float C = cos( tilt ), S = sin( tilt );
     color = trace( vec3( s.x, form.x * .5 + s.y * C + .3 * S, - s.y * S + .3 * C ), vec3( 0., -S, -C ) ) / 64.;
 }`
-// Straight colours up to the brightest tenth, then a soft shoulder, as film does.
 const SHOW = `#version 300 es
 precision highp float; uniform highp sampler2D sum; uniform float gain; out vec4 color;
-void main() { vec4 c = texelFetch( sum, ivec2( gl_FragCoord.xy ), 0 ) * gain; if ( c.a < .002 ) { color = vec4( 0. ); return; }
-  vec3 v = c.rgb / c.a, s = mix( v, .72 + .28 * ( 1. - exp( ( .72 - v ) / .28 ) ), step( .72, v ) ); s = mix( s * 12.92, 1.055 * pow( max( s, 1e-4 ), vec3( 1. / 2.4 ) ) - .055, step( .0031308, s ) ); color = vec4( s * c.a, c.a ); }`
+${SHOULDER}void main() { vec4 c = texelFetch( sum, ivec2( gl_FragCoord.xy ), 0 ) * gain; if ( c.a < .002 ) { color = vec4( 0. ); return; }
+  vec3 s = shoulder( c.rgb / c.a ); color = vec4( s * c.a, c.a ); }`
 
 const linear = hex => [1, 3, 5].map(i => { const v = parseInt(hex.slice(i, i + 2), 16) / 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4 })
 const pause = () => new Promise(go => setTimeout(go, 4))
@@ -187,7 +169,7 @@ export async function createPortraitist(canvas, gl) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, target); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sum, 0); gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT)
       const { p, at } = trace, glass = l.clear ? [3.2, 1.6, 2.6] : l.glass.map(v => -Math.log(Math.min(.98, v)) / (table.wall * 2.1))
       gl.useProgram(p); gl.uniform1i(at.side, 0); gl.uniform1i(at.paper, 1); gl.uniform1i(at.grain, 3); gl.uniform4f(at.view, -width / 2, width / 2, bottom, top); gl.uniform2f(at.size, w, h)
-      gl.uniform3f(at.form, f.h, f.capFrom, f.level); gl.uniform3f(at.label, f.label[0], f.label[1], f.square > 2 ? .036 : f.span / 2); gl.uniform3fv(at.wall, glass); gl.uniform3fv(at.drink, l.soak); gl.uniform3fv(at.tin, linear(l.cap)); gl.uniform3fv(at.haze, (l.clear ? l.soak.map(v => .5 * Math.exp(-v * 1.7 * f.r)) : l.glass.map((v, i) => v * Math.exp(-l.soak[i] * f.r))).map(v => v * .5))
+      gl.uniform3f(at.form, f.h, f.capFrom, f.level); const [from, to] = bottle.bare ? [9, 9] : f.label; gl.uniform3f(at.label, from, to, f.square > 2 ? .036 : f.span / 2); gl.uniform3fv(at.wall, glass); gl.uniform3fv(at.drink, l.soak); gl.uniform3fv(at.tin, linear(l.cap)); gl.uniform3fv(at.haze, (l.clear ? l.soak.map(v => .5 * Math.exp(-v * 1.7 * f.r)) : l.glass.map((v, i) => v * Math.exp(-l.soak[i] * f.r))).map(v => v * .5))
       gl.uniform4f(at.base, l.clear ? .003 : .016, f.r * .72, table.floor, table.wall); gl.uniform1f(at.metal, l.metal); gl.uniform1f(at.square, f.square); gl.uniform1f(at.stopper, l.stopper ? 1 : 0); gl.uniform1f(at.tilt, Math.atan(TILT)); gl.uniform1f(at.gleam, 1)
       // As many samples as the device manages without a wait; the page keeps its thread meanwhile.
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); const start = performance.now(); let n = 0

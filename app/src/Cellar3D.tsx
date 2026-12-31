@@ -33,9 +33,8 @@ function saveSlots(slots: CellarSlots) {
 
 export default function Cellar3D({ bottles, selectedBottleId, onSelect, onOpenBottle, onShowList, onClose, visiting }: Cellar3DProps) {
   const container = useRef<HTMLDivElement>(null);
-  const actions = useRef<HTMLDivElement>(null);
-  const latest = useRef({ bottles, onSelect });
-  latest.current = { bottles, onSelect };
+  const latest = useRef({ bottles, onSelect, onOpenBottle });
+  latest.current = { bottles, onSelect, onOpenBottle };
   const [cellar, setCellar] = useState<Cellar>();
   const [view, setView] = useState<CellarView>('aisle');
   const [failed, setFailed] = useState(false);
@@ -53,7 +52,7 @@ export default function Cellar3D({ bottles, selectedBottleId, onSelect, onOpenBo
           onSlots: (slots) => { if (active && !visiting) saveSlots(slots); },
           onSelect: (id) => { if (active) latest.current.onSelect(id); },
           onView: (next) => { if (active) setView(next); },
-          inspectInsets: () => ({ top: 72, bottom: (actions.current?.offsetHeight ?? 0) + 24 }),
+          onOpen: (id) => { if (active) latest.current.onOpenBottle(id); },
         });
         if (!active) { created.dispose(); return; }
         mounted = created;
@@ -70,17 +69,6 @@ export default function Cellar3D({ bottles, selectedBottleId, onSelect, onOpenBo
   useEffect(() => {
     if (cellar && cellar.selected !== selectedBottleId) cellar.select(selectedBottleId);
   }, [cellar, selectedBottleId]);
-  // A second tap on the bottle opens it; from the keyboard, its name does, and the arrows turn it.
-  useEffect(() => {
-    if (!cellar || view !== 'inspect') return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      const turn = { ArrowLeft: -0.26, ArrowRight: 0.26 }[event.key];
-      if (turn) cellar.rotate(cellar.angle + turn); else if (event.key === 'Escape') cellar.back(); else return;
-      event.preventDefault();
-    };
-    addEventListener('keydown', onKeyDown);
-    return () => removeEventListener('keydown', onKeyDown);
-  }, [cellar, view]);
 
   if (failed) return <div className="pending-3d">
     <img src="/cellar.webp" alt="" />
@@ -97,9 +85,8 @@ export default function Cellar3D({ bottles, selectedBottleId, onSelect, onOpenBo
         ? <button className="glass-button" aria-label="Torna" onClick={() => cellar.back()}><Icon name="back" size={18} /></button>
         : <button className="glass-button" aria-label="Tanca" onClick={onClose}><Icon name="close" size={18} /></button>}
     </div>
-    <div ref={actions} className="cellar-actions">{cellar && selected && <>
-      <button className="cellar-name" aria-label={`${view === 'inspect' ? 'Gira' : 'Inspecciona'} ${bottleName(selected)}`}
-        onClick={() => { if (view === 'inspect') cellar.turn(); else cellar.inspect(selected.bottle.id); }}><strong>{bottleName(selected)}</strong></button>
+    <div className="cellar-actions">{cellar && selected && <>
+      <strong>{bottleName(selected)}</strong>
       <div className="actions">
         <button className="button primary" onClick={() => onOpenBottle(selected.bottle.id)}>Veure fitxa</button>
       </div>

@@ -1,6 +1,7 @@
 import { lazy, Suspense, useMemo, useRef, useState } from 'react';
 import { bottleMetadata, bottleName, categories, displayDate } from './model.ts';
 import type { BottleView, MemoryEntry, Publication } from './model.ts';
+import { BottleTurn } from './BottleTurn.tsx';
 import type { CollectionStore } from './storage.ts';
 import { audienceLabels } from './forms.tsx';
 import { BackLink, BottleArt, BottleLink, ConfirmAction, Icon, Location, Photos } from './ui.tsx';
@@ -145,7 +146,7 @@ export function BottleDetails({ view, memories, store, refresh }: {
   const { busy, error, run } = useAction(refresh);
   return <section className="narrow">
     <div className="page-title"><BackLink href="#/vinoteca" /><FavoriteButton view={view} /></div>
-    <div className="detail-art"><BottleArt view={view} /></div>
+    <div className="detail-art"><BottleTurn view={view} /></div>
     <h1>{bottleName(view)}</h1>
     {view.product.producer && <p className="producer">{view.product.producer}</p>}
     <p className="muted">{[bottleMetadata(view), view.variant.abv != null ? `${view.variant.abv} % vol.` : ''].filter(Boolean).join(' · ')}</p>

@@ -3,8 +3,8 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js'
 import { sweep } from './bottle.js'
 import { look, hash } from './look.js'
-import { atlas, drawLabel, openLabel } from './labels.js'
-import { bottleMaterials, labelMaterial, buildBottles, freeBottles, studioScene } from './glass.js'
+import { atlas, openLabel } from './labels.js'
+import { bottleMaterials, labelMaterial, buildBottles, freeBottles } from './glass.js'
 import { place, baysFor } from './placement.js'
 import { safe, route, along, length } from './nav.js'
 import { opening } from './turn.js'
@@ -38,9 +38,9 @@ export async function createCellar(container, options = {}) {
   } catch (e) { release(); throw e } finally { opened() }
 
   async function build() {
-  const BASE = options.assets ?? '/', on = { select() {}, view() {}, slots() {}, ...Object.fromEntries([['select', options.onSelect], ['view', options.onView], ['slots', options.onSlots]].filter(x => x[1])) }
+  const BASE = options.assets ?? '/', on = { select() {}, view() {}, slots() {}, open() {}, ...Object.fromEntries([['select', options.onSelect], ['view', options.onView], ['slots', options.onSlots], ['open', options.onOpen]].filter(x => x[1])) }
   const media = matchMedia('(prefers-reduced-motion: reduce)'), calm = () => options.reducedMotion ?? media.matches
-  renderer.toneMapping = THREE.ACESFilmicToneMapping
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = EXPOSURE
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, 1, .04, 60); camera.rotation.order = 'YXZ'
 
   // ---- assets
@@ -68,15 +68,10 @@ export async function createCellar(container, options = {}) {
   ])
   // kept to rebuild the reflections if the browser drops the WebGL context
   keep(hdr).mapping = THREE.EquirectangularReflectionMapping
-  let envs = []                                                       // [cellar, studio]; the studio is made on the first inspection
-  function studioLight() {
-    const pmrem = new THREE.PMREMGenerator(renderer), room = studioScene(); envs[1] = keep(pmrem.fromScene(room, 0, .1, 50, { size: 256 })); studio.environment = envs[1].texture
-    room.traverse(o => { o.geometry?.dispose(); o.material?.dispose() }); pmrem.dispose()
-  }
+  let env
   function reflections() {
-    const pmrem = new THREE.PMREMGenerator(renderer), again = envs.length > 1; envs.forEach(e => { e.dispose(); trash.delete(e) })
-    envs = [keep(pmrem.fromEquirectangular(hdr))]; scene.environment = envs[0].texture; hdr.dispose(); pmrem.dispose()
-    if (again) studioLight()
+    const pmrem = new THREE.PMREMGenerator(renderer); if (env) { env.dispose(); trash.delete(env) }
+    env = keep(pmrem.fromEquirectangular(hdr)); scene.environment = env.texture; hdr.dispose(); pmrem.dispose()
   }
   scene.environmentRotation.y = Math.PI / 2                           // Blender panoramas look along +Y at their centre
 
@@ -126,13 +121,12 @@ export async function createCellar(container, options = {}) {
 
   // ---- bottles
   const canvasTexture = c => { const t = keep(new THREE.CanvasTexture(c)); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = aniso; renderer.initTexture(t); c.width = c.height = 0; return t }   // the canvas is let go once uploaded
-  const rackMats = bottleMaterials(false), studioMats = bottleMaterials(true); for (const m of [...Object.values(rackMats), ...Object.values(studioMats)]) keep(m)
+  const rackMats = bottleMaterials(); for (const m of Object.values(rackMats)) keep(m)
   const blob = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'), g = x.createRadialGradient(32, 32, 6, 32, 32, 32); g.addColorStop(0, '#000e'); g.addColorStop(.55, '#0008'); g.addColorStop(1, '#0000'); x.fillStyle = g; x.fillRect(0, 0, 64, 64); return keep(new THREE.CanvasTexture(c)) })()
   const blobMat = keep(new THREE.MeshBasicMaterial({ map: blob, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }))
   const blobGeo = keep(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2))
   const drop = (...a) => { for (const o of a) if (o) { o.dispose(); trash.delete(o) } }
 
-  const sign = ({ l, src: { name, vintage, origin, appearance } }) => JSON.stringify([l, name, vintage, origin, appearance?.label?.id, appearance?.backLabel?.id])   // all that the inspection shows
   let bottles = [], slots = options.slots ?? {}, L = 4, bays = 0, group = null, shadows = null, label = null, labelKey = ''
   const images = new Map()                                            // bottle id -> { src, image }: labels supplied by the app
   const labelOf = b => look(b).image ?? b.label
@@ -145,7 +139,7 @@ export async function createCellar(container, options = {}) {
       const src = labelOf(b), old = images.get(b.id); if (old?.src === src) continue
       old?.image?.close(); images.delete(b.id); if (!src) continue
       const entry = { src, image: null }; images.set(b.id, entry)
-      read(src).then(blob => openLabel(blob, { resizeWidth: 256, resizeHeight: 256, resizeQuality: 'high' })).then(image => {   // as large as its place on the shelf; the inspection reads the original
+      read(src).then(blob => openLabel(blob, { resizeWidth: 256, resizeHeight: 256, resizeQuality: 'high' })).then(image => {   // as large as its place on the shelf
         if (dead || images.get(b.id) !== entry) return image.close()
         entry.image = image; painting ||= setTimeout(() => { painting = 0; if (!lost) paintLabels() }, 80);
       }).catch(() => {})                                              // unreadable image: plain paper stays
@@ -153,7 +147,7 @@ export async function createCellar(container, options = {}) {
   }
   function paintLabels() {
     const { canvas: c, cols } = atlas(bottles.map(b => b.src), pictureOf)
-    const old = label; label = keep(labelMaterial(canvasTexture(c), cols, false))
+    const old = label; label = keep(labelMaterial(canvasTexture(c), cols))
     group?.traverse(o => { if (o.material === old) o.material = label })
     if (old) drop(old.map, old); invalidate()
   }
@@ -182,7 +176,6 @@ export async function createCellar(container, options = {}) {
     }
     if (arrived) { const q = safe(pose, L); pose.x = q.x; pose.y = q.y } else entrance()
     if (move) go(move.goal)
-    if (inspect) { const b = bottles.find(b => b.id === inspect.b.id); if (!b) closeInspector(); else if (sign(b) !== sign(inspect.b)) openInspector(b, inspect.angle) }
     if (selected) { const id = selected; mark(id); if (!selected) on.select(null) }
     invalidate()
   }
@@ -241,12 +234,11 @@ export async function createCellar(container, options = {}) {
   }
   const hfov = () => 2 * Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect)
   const aisle = () => { if (from) { from = null; on.view('aisle') } }
-  function focus(b) { mark(b.id); prepare(b); approach(b.centre.x, -b.centre.z, b.centre.y) }
+  function focus(b) { mark(b.id); approach(b.centre.x, -b.centre.z, b.centre.y) }
   // Highlights a bottle and walks up to it. null only clears the highlight.
-  function select(id) { if (id === selected) return; const b = bottles.find(b => b.id === id); closeInspector(); if (b) focus(b); else mark(null) }
-  // One step back: inspection -> rack -> where the person stood. false when there is nothing to undo.
+  function select(id) { if (id === selected) return; const b = bottles.find(b => b.id === id); if (b) focus(b); else mark(null) }
+  // One step back: rack -> where the person stood. false when there is nothing to undo.
   function goBack() {
-    if (inspect) { closeInspector(); return true }
     if (!from) return false
     const to = from; choose(null); aisle(); go(to); return true
   }
@@ -254,7 +246,7 @@ export async function createCellar(container, options = {}) {
   // ---- tap and drag
   const ray = new THREE.Raycaster(), hitV = new THREE.Vector3(); let picked = null
   function tap(cx, cy, now) {
-    if (picked && now - picked.now < 450 && Math.hypot(cx - picked.cx, cy - picked.cy) < 24 && selected === picked.id) { picked = null; inspectBottle(); return }   // two quick taps: it is already moving under the finger
+    if (picked && now - picked.now < 450 && Math.hypot(cx - picked.cx, cy - picked.cy) < 24 && selected === picked.id) { picked = null; on.open(selected); return }   // two quick taps: it is already moving under the finger
     picked = null
     const r = canvas.getBoundingClientRect(); sync()
     ray.setFromCamera(new THREE.Vector2((cx - r.left) / r.width * 2 - 1, 1 - (cy - r.top) / r.height * 2), camera)
@@ -263,93 +255,26 @@ export async function createCellar(container, options = {}) {
       const l = ray.ray.clone().applyMatrix4(b.inv); if (!l.intersectBox(b.box, hitV)) continue
       const d = hitV.applyMatrix4(b.m).distanceTo(ray.ray.origin); if (d < bd) { bd = d; best = b }
     }
-    if (best) { if (from && bd < 1.7) { if (best.id === selected) inspectBottle(); else choose(best.id) } else { const was = selected; focus(best); if (was !== best.id) on.select(best.id) } picked = { id: best.id, cx, cy, now }; return }
+    if (best) { if (from && bd < 1.7) { if (best.id === selected) { on.open(selected); return } choose(best.id) } else { const was = selected; focus(best); if (was !== best.id) on.select(best.id) } picked = { id: best.id, cx, cy, now }; return }
     if (!hit) return
     const { x, y: h, z } = hit.point, y = -z
     if (hit.object.name === 'floor' || y > L + .2) { choose(null); aisle(); go({ x, y, ...(pose.h !== EYE && { yaw: pose.yaw, pitch: -.06 }) }); return }
     if (y < L && Math.abs(x) > layout.halfWidth - layout.rack - .05 && h < 2.3) { choose(null); if (!from || Math.hypot(x - pose.x, y - pose.y) > 1.7 || Math.abs(y - pose.y) > .3 || Math.abs(h - pose.h) > .3) approach(Math.sign(x) * (layout.halfWidth - .3), y, Math.min(2, Math.max(.6, h))) }
     else choose(null)
   }
-  const pts = new Map(); let drag = null, tapped = 0
+  const fingers = new Set(); let drag = null
   const listen = (el, k, f, o) => el.addEventListener(k, f, { signal, ...o })
-  listen(canvas, 'pointerdown', e => { spin = null; pts.set(e.pointerId, [e.clientX, e.clientY]); drag = pts.size === 1 ? { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: e.timeStamp, moved: false } : null; canvas.setPointerCapture(e.pointerId) })
+  listen(canvas, 'pointerdown', e => { fingers.add(e.pointerId); drag = fingers.size === 1 ? { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: e.timeStamp, moved: false } : null; canvas.setPointerCapture(e.pointerId) })
   listen(canvas, 'pointermove', e => {
-    if (inspect && pts.size === 2 && pts.has(e.pointerId)) {
-      const apart = () => { const [a, b] = pts.values(); return Math.max(20, Math.hypot(a[0] - b[0], a[1] - b[1])) }, was = apart(), old = pts.get(e.pointerId)
-      pts.set(e.pointerId, [e.clientX, e.clientY]); closer(inspect.zoom * apart() / was, inspect.at + (e.clientY - old[1]) / 2 * perPixel()); return
-    }
     if (!drag || e.pointerId !== drag.id) return
-    if (inspect) {
-      drag.moved ||= Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 6
-      if (inspect.zoom > 1) closer(inspect.zoom, inspect.at + (e.clientY - drag.y) * perPixel())
-      const by = (e.clientX - drag.x) / canvas.clientWidth / inspect.zoom * Math.PI * 1.6, ms = Math.max(1, e.timeStamp - (drag.when ?? drag.t)); drag.v = ((drag.v ?? 0) + by / ms) / 2; drag.when = e.timeStamp
-      rotate(inspect.angle + by); drag.x = e.clientX; drag.y = e.clientY; return
-    }
     if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 9) return
     drag.moved = arrived = true; if (move) move.turn = false
     const k = camera.fov * Math.PI / 180 / canvas.clientHeight * 1.15
     pose.yaw = wrap(pose.yaw + (e.clientX - drag.x) * k); pose.pitch = clampPitch(pose.pitch + (e.clientY - drag.y) * k); drag.x = e.clientX; drag.y = e.clientY; invalidate()
   })
-  const up = e => { pts.delete(e.pointerId); if (drag?.id !== e.pointerId) return; const d = drag; drag = null; if (e.type === 'pointerup' && inspect && !d.moved) { if (e.timeStamp - tapped < 350) { closer(inspect.zoom > 1 ? 1 : 3, middle()); tapped = 0 } else tapped = e.timeStamp }
-    if (e.type === 'pointerup' && inspect && d.moved && !calm() && e.timeStamp - d.when < 80 && Math.abs(d.v) > 4e-4) { spin = { v: Math.max(-.012, Math.min(.012, d.v)) }; last = performance.now(); invalidate() }
-    if (e.type === 'pointerup' && !d.moved && !inspect && e.timeStamp - d.t < 600) tap(e.clientX, e.clientY, e.timeStamp) }
+  const up = e => { fingers.delete(e.pointerId); if (drag?.id !== e.pointerId) return; const d = drag; drag = null; if (e.type === 'pointerup' && !d.moved && e.timeStamp - d.t < 600) tap(e.clientX, e.clientY, e.timeStamp) }
   listen(canvas, 'pointerup', up); listen(canvas, 'pointercancel', up)
-  listen(canvas, 'wheel', e => { if (!inspect) return; spin = null; e.preventDefault(); closer(inspect.zoom * Math.exp(-e.deltaY * .0015)) }, { passive: false })
   listen(canvas, 'touchmove', e => e.preventDefault(), { passive: false })   // otherwise Chrome swallows the tap after a fast swipe
-
-  // ---- inspection: the same model under studio light
-  const studio = new THREE.Scene(), eye = new THREE.PerspectiveCamera(20, 1, .1, 10); studio.background = new THREE.Color(options.background ?? '#f3eee5')
-  let inspect = null, spin = null                                     // spin: { v } keeps turning after a flick; { at, ms, t } follows a path
-  // The studio is made ready on the way to the first bottle: the driver compiles meanwhile, and opening does not stutter.
-  let ready = null
-  function prepare(b) {
-    if (ready || lost) return
-    if (!envs[1]) studioLight()
-    ready = keep(labelMaterial(blob, 1, true)); const g = buildBottles([{ l: b.l, m: new THREE.Matrix4() }], studioMats, ready, 8)
-    renderer.toneMapping = THREE.NeutralToneMapping; renderer.compile(g, eye, studio); renderer.toneMapping = THREE.ACESFilmicToneMapping; freeBottles(g)
-  }
-  function openInspector(b, angle = 0) {
-    const { zoom = 1, at = (b.f.label[0] + b.f.label[1]) / 2 } = inspect?.b.id === b.id ? inspect : {}; freeInspector()
-    if (!envs[1]) studioLight()
-    const mat = labelMaterial(null, 1, true), back = b.l.back && labelMaterial(null, 1, true), g = buildBottles([{ l: b.l, m: new THREE.Matrix4() }], studioMats, mat, 96, back)
-    const paint = (m, image) => {
-      const c = document.createElement('canvas'), size = v => Math.min(2048, Math.max(1024, v ?? 0)), old = m.map; c.width = size(image?.width); c.height = size(image?.height)   // every detail of the photo
-      drawLabel(c.getContext('2d', { willReadFrequently: true }), b.src, 0, 0, c.width, image, c.height, m === back)
-      m.map = canvasTexture(c); m.needsUpdate = !old; m.visible = true; drop(old); invalidate()
-    }
-    paint(mat, pictureOf(b.src)); if (back) back.visible = false         // only glass until the real one is there
-    const sh = new THREE.Mesh(blobGeo, blobMat.clone()); sh.material.opacity = .38; sh.scale.set(b.f.r * 3.1, 1, b.f.r * 2.7); sh.position.y = -.0005
-    studio.add(sh, g); inspect = { b, g, sh, mats: back ? [mat, back] : [mat], h: b.f.h, angle, zoom, at }; invalidate()
-    const mine = inspect
-    for (const [m, src] of [[mat, labelOf(b.src)], [back, b.l.back?.image]]) if (src) read(src).then(blob => inspect === mine ? openLabel(blob) : undefined).then(image => { if (!image) return; if (!dead && !lost && inspect === mine) paint(m, image); image.close() }).catch(() => {})
-  }
-  function freeInspector() { if (!inspect) return; freeBottles(inspect.g); for (const m of inspect.mats) { drop(m.map); m.dispose() } inspect.sh.material.dispose(); inspect.sh.removeFromParent(); inspect = null }
-  function closeInspector() { if (!inspect) return; spin = null; freeInspector(); invalidate(); on.view(from ? 'near' : 'aisle') }
-  function inspectBottle(id = selected) {
-    const b = bottles.find(b => b.id === id); if (!b) return false
-    if (selected !== id) focus(b); openInspector(b); on.view('inspect')
-    // One look around, to show that it turns and that there is something behind.
-    const far = b.l.back ? 1.9 : 1.2; if (!calm()) follow(t => far * Math.sin(Math.PI * ease(t)) ** 2, 2600)
-    return true
-  }
-  const ease = t => t * t * (3 - 2 * t), follow = (at, ms) => { spin = { at, ms, t: 0 }; last = performance.now(); invalidate() }
-  const middle = () => { const [a, z] = Math.cos(inspect.angle) < 0 && inspect.b.l.back?.label || inspect.b.f.label; return (a + z) / 2 }   // of the label in view
-  // Half a turn, to the side that is not in view.
-  function turn() {
-    if (!inspect) return
-    const start = inspect.angle, half = Math.PI * (Math.round(start / Math.PI) + 1); if (calm()) rotate(half); else follow(t => start + (half - start) * ease(t), 900)
-  }
-  function spinOn(dt) {
-    if (!spin || !inspect) return
-    if (spin.at) { spin.t = Math.min(1, spin.t + dt / spin.ms); inspect.angle = spin.at(spin.t); if (spin.t === 1) spin = null }
-    else { inspect.angle += spin.v * dt; spin.v *= Math.exp(-dt / 300); if (Math.abs(spin.v) < 5e-5) spin = null }
-    options.onRotate?.(inspect.angle)
-  }
-  // Closer, to read the small print; `at` is the height looked at.
-  function closer(zoom, at = inspect.at) { inspect.zoom = Math.min(5, Math.max(1, zoom)); inspect.at = Math.min(inspect.h, Math.max(0, at)); invalidate() }
-  const perPixel = () => inspect.h / (.9 * canvas.clientHeight * inspect.zoom)
-  function rotate(a) { if (!inspect) return; spin = null; inspect.angle = a; invalidate(); options.onRotate?.(a) }
-  keep({ dispose: freeInspector })
 
   // ---- frame: requested only when something changed
   function sync() {
@@ -360,33 +285,24 @@ export async function createCellar(container, options = {}) {
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2, Math.sqrt(PIXELS / (w * h)))); renderer.setSize(w, h, false)
     camera.aspect = w / h; camera.fov = w < h ? 76 : 56; camera.updateProjectionMatrix(); if (!arrived) entrance(); cancelAnimationFrame(raf); raf = 0; frame(performance.now())
   }
-  function draw() {
-    if (inspect) {
-      const w = canvas.clientWidth, H = canvas.clientHeight, { top = 0, bottom = 0 } = options.inspectInsets?.() ?? {}, room = Math.max(80, H - top - bottom), h = inspect.h
-      const d = Math.max(h * H / room, inspect.b.f.r * 2.6 * H / w) / (2 * Math.tan(eye.fov * Math.PI / 360)) / .9
-      const free = h / 2 * (1 - 1 / inspect.zoom), y = Math.min(h / 2 + free, Math.max(h / 2 - free, inspect.at))
-      eye.aspect = w / H; eye.zoom = inspect.zoom; eye.position.set(0, y + d * .07, d); eye.lookAt(0, y, 0)
-      eye.setViewOffset(w, H, 0, H / 2 - (top + room / 2), w, H)
-      inspect.g.rotation.y = inspect.angle; renderer.toneMappingExposure = 1; renderer.toneMapping = THREE.NeutralToneMapping; renderer.render(studio, eye); renderer.toneMapping = THREE.ACESFilmicToneMapping
-    } else { sync(); renderer.toneMappingExposure = EXPOSURE; renderer.render(scene, camera) }
-  }
+  function draw() { sync(); renderer.render(scene, camera) }
   let last = 0, lost = false
   const asleep = () => dead || lost || document.hidden || !container.clientWidth
   function invalidate() { if (!raf && !asleep()) raf = requestAnimationFrame(frame) }
   function frame(now) {
     raf = 0; if (asleep()) return
-    step(Math.min(50, Math.max(0, now - last))); spinOn(Math.min(50, Math.max(0, now - last))); last = now; draw(); if (move || spin) invalidate()
+    step(Math.min(50, Math.max(0, now - last))); last = now; draw(); if (move) invalidate()
   }
   listen(document, 'visibilitychange', () => { last = performance.now(); invalidate() })
   listen(canvas, 'webglcontextlost', e => { e.preventDefault(); lost = true; options.onContext?.('lost') })
-  listen(canvas, 'webglcontextrestored', async () => { await uploadAll(); if (dead || renderer.getContext().isContextLost()) return; lost = false; reflections(); paintLabels(); if (inspect) openInspector(inspect.b, inspect.angle); invalidate(); options.onContext?.('restored') })
+  listen(canvas, 'webglcontextrestored', async () => { await uploadAll(); if (dead || renderer.getContext().isContextLost()) return; lost = false; reflections(); paintLabels(); invalidate(); options.onContext?.('restored') })
 
   await uploadAll()
   reflections(); update(options.bottles ?? [])
   const size = new ResizeObserver(resize); size.observe(container); keep({ dispose: () => size.disconnect() }); resize()
   return {
-    update, select, inspect: inspectBottle, rotate, turn, back: goBack, dispose: release,
-    get selected() { return selected }, get view() { return inspect ? 'inspect' : from ? 'near' : 'aisle' }, get angle() { return inspect?.angle ?? 0 },
+    update, select, back: goBack, dispose: release,
+    get selected() { return selected }, get view() { return from ? 'near' : 'aisle' },
     debug: { renderer, camera, pose, go, draw, invalidate, get L() { return L }, get moving() { return !!move }, get bottles() { return bottles } },
   }
   }

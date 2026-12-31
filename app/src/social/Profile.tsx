@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { BottleImage } from '../BottleImage.tsx';
+import { BottleTurn } from '../BottleTurn.tsx';
 import { bottleMetadata, bottleName, displayDate } from '../model.ts';
 import type { BottleView } from '../model.ts';
 import { BackLink, FilePicker, Icon } from '../ui.tsx';
@@ -344,7 +345,7 @@ function BottleOf({ person, id, back }: { person: Person; id: string; back: stri
   if (!view) return <section className="narrow"><PageHead title="" back={back} /><Status {...status} />{status.loaded && <Empty title="Aquesta ampolla ja no hi és" />}</section>;
   return <section className="feed">
     <BackLink href={back} />
-    <div className="detail-art"><BottleImage view={view} alt={bottleName(view)} /></div>
+    <div className="detail-art"><BottleTurn view={view} /></div>
     <div className="bottle-head"><h1>{bottleName(view)}</h1>
       {view.product.producer && <p>{view.product.producer}</p>}
       <p className="muted">{bottleMetadata(view)}</p>

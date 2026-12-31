@@ -5,7 +5,7 @@ export type CellarCategory = 'red' | 'white' | 'sparkling' | 'whisky' | 'rum' | 
 export type CellarLabel = { id?: string; blob: Blob; bottom: number; top: number; width: number; outline?: readonly (readonly (readonly [number, number])[])[] };
 export type CellarAppearance = {
   label?: CellarLabel;
-  /** The one on the opposite side, only seen while inspecting. Without it there is only glass. */
+  /** The one on the opposite side, only seen when it turns. Without it there is only glass. */
   backLabel?: CellarLabel;
   profile?: readonly (readonly [number, number])[];
   glass?: string;
@@ -30,7 +30,7 @@ export type CellarBottle = {
 };
 /** Where each bottle rests. Store it and pass it back so nothing moves between visits. */
 export type CellarSlots = Record<string, { bay: number; i: number }>;
-export type CellarView = 'aisle' | 'near' | 'inspect';
+export type CellarView = 'aisle' | 'near';
 
 export type CellarOptions = {
   bottles?: readonly CellarBottle[];
@@ -39,15 +39,11 @@ export type CellarOptions = {
   /** Selection made by touching the cellar, or lost because the bottle was removed. Not called by select(). */
   onSelect?: (id: string | null) => void;
   onView?: (view: CellarView) => void;
-  /** Angle in radians while inspecting. */
-  onRotate?: (angle: number) => void;
+  /** The bottle already chosen was touched again. */
+  onOpen?: (id: string) => void;
   onContext?: (state: 'lost' | 'restored') => void;
   /** Overrides the system preference. */
   reducedMotion?: boolean;
-  /** CSS pixels covered by the app over the canvas while inspecting. */
-  inspectInsets?: () => { top?: number; bottom?: number };
-  /** Background of the inspection. */
-  background?: string;
   /** URL prefix, ending in "/", that holds cellar/ and tex/. Default "/". */
   assets?: string;
 };
@@ -55,17 +51,11 @@ export type Cellar = {
   update(bottles: readonly CellarBottle[]): void;
   /** Highlights a bottle and walks up to it. null clears the highlight without moving. */
   select(id: string | null): void;
-  /** Opens the given (or selected) bottle under studio light. */
-  inspect(id?: string): boolean;
-  rotate(angle: number): void;
-  /** Half a turn while inspecting: to the back, or to the front again. */
-  turn(): void;
-  /** One step back: inspection, rack, previous spot. false when there is nothing to undo. */
+  /** One step back: rack, previous spot. false when there is nothing to undo. */
   back(): boolean;
   dispose(): void;
   readonly selected: string | null;
   readonly view: CellarView;
-  readonly angle: number;
 };
 export function hasWebGL(): boolean;
 /** Rejects, leaving nothing behind, when WebGL2 or an asset fails. The container needs a size. */

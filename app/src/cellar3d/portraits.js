@@ -29,6 +29,8 @@ export function outline(bottle) {
   }
 }
 export function keyOf(bottle) { const { label, ...rest } = bottle.appearance ?? {}, p = label && [label.id, label.blob?.size, label.bottom, label.top, label.width, label.outline]; return JSON.stringify([VERSION, bottle.name, bottle.vintage ?? '', bottle.origin ?? '', bottle.category ?? '', bottle.shape ?? '', bottle.example ? 1 : 0, p, rest.profile, rest.glass, rest.capsule, rest.capsuleFrom]) }
+// The same bottle without its label: the glass looks the same from every side, so one picture is enough to turn it.
+export const bare = bottle => { const { label, backLabel, ...appearance } = bottle.appearance ?? {}, b = { ...bottle, bare: true, appearance: bottle.appearance && appearance }; return [`bare ${keyOf(b)}`, b] }
 
 // ---- on the device: own database, oldest use goes first
 let database
