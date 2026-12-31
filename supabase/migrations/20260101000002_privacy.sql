@@ -8,6 +8,18 @@ as $$
     or (blocker_id = person and blocked_id = auth.uid()))
 $$;
 
+create function private.blocked_by(person uuid) returns boolean
+language sql stable security definer set search_path = ''
+as $$ select exists (select from public.blocks where blocker_id = person and blocked_id = auth.uid()) $$;
+
+-- The same for everybody at once: whom a block separates from the caller, on either side.
+create function private.separated_people() returns setof uuid
+language sql stable security definer set search_path = ''
+as $$
+  select blocked_id from public.blocks where blocker_id = auth.uid()
+  union all select blocker_id from public.blocks where blocked_id = auth.uid()
+$$;
+
 create function private.is_follower(person uuid) returns boolean
 language sql stable security definer set search_path = ''
 as $$
@@ -22,6 +34,16 @@ as $$
     and not private.blocked_with(person)
     and exists (select from public.profiles where id = person and (not is_private or private.is_follower(person)))
   ), false)
+$$;
+
+-- Everybody for whom can_view_profile is true. To search among all, instead of asking about each row.
+create function private.visible_people() returns setof uuid
+language sql stable security definer set search_path = ''
+as $$
+  select id from public.profiles where id = auth.uid() or (
+    auth.uid() is not null
+    and id not in (select private.separated_people())
+    and (not is_private or id in (select followee_id from public.follows where follower_id = auth.uid() and accepted)))
 $$;
 
 create function private.can_view_post(author uuid, audience text) returns boolean
@@ -170,22 +192,52 @@ $$;
 create trigger check_contact before insert on public.comments for each row execute function private.check_contact();
 create trigger check_contact before insert on public.likes for each row execute function private.check_contact();
 
--- Limits against abuse. Volatile, so that they also count the rows of the same request.
+-- Limits against abuse. Volatile, so that they also count the rows of the same request. Requests of one person at the same time
+-- wait for each other before counting, or each would miss the others.
+create function private.take_turn(what text) returns void
+language sql volatile security definer set search_path = ''
+as $$ select pg_advisory_xact_lock(hashtextextended(what || ' ' || auth.uid(), 0)) $$;
 create function private.may_comment() returns boolean
 language plpgsql volatile security definer set search_path = ''
-as $$ begin return (select count(*) < 60 from public.comments where author_id = auth.uid() and created_at > now() - interval '1 hour'); end $$;
+as $$ begin perform private.take_turn('comments'); return (select count(*) < 60 from public.comments where author_id = auth.uid() and created_at > now() - interval '1 hour'); end $$;
 create function private.may_report() returns boolean
 language plpgsql volatile security definer set search_path = ''
-as $$ begin return (select count(*) < 30 from public.reports where reporter_id = auth.uid() and created_at > now() - interval '1 day'); end $$;
+as $$ begin perform private.take_turn('reports'); return (select count(*) < 30 from public.reports where reporter_id = auth.uid() and created_at > now() - interval '1 day'); end $$;
 create function private.may_upload() returns boolean
 language plpgsql volatile security definer set search_path = ''
 as $$
+declare
+  folder text := auth.uid() || '/'; -- In a variable, so that the index on names can be used.
 begin
   -- An account being deleted waits for this, or this finds it gone.
   perform from public.profiles where id = auth.uid() for key share;
-  return found and (select count(*) < 3000 from storage.objects where bucket_id in ('photos', 'labels') and starts_with(name, auth.uid() || '/'));
+  if not found then return false; end if;
+  perform private.take_turn('files');
+  return (select count(*) < 3000 and coalesce(sum((metadata ->> 'size')::bigint), 0) < 300 * 1048576
+    from storage.objects where bucket_id in ('photos', 'labels') and starts_with(name, folder));
 end
 $$;
+
+-- Far above any real collection, so that one account cannot fill the database for everybody.
+create function private.limit_rows() returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  most bigint;
+begin
+  perform private.take_turn(tg_table_name);
+  execute format('select max(n) from (select count(*) as n from %I.%I where owner_id in (select owner_id from added) group by owner_id) as counts',
+    tg_table_schema, tg_table_name) into most;
+  if most > tg_argv[0]::bigint then raise exception 'too_many' using errcode = '23514'; end if;
+  return null;
+end
+$$;
+create trigger limit_rows after insert on public.bottles referencing new table as added
+for each statement execute function private.limit_rows(3000);
+create trigger limit_rows after insert on public.memories referencing new table as added
+for each statement execute function private.limit_rows(5000);
+create trigger limit_rows after insert on private.removed referencing new table as added
+for each statement execute function private.limit_rows(100000);
 
 create function private.end_contact() returns trigger
 language plpgsql security definer set search_path = ''
@@ -216,6 +268,7 @@ alter table public.saves enable row level security;
 alter table public.comments enable row level security;
 alter table public.blocks enable row level security;
 alter table public.reports enable row level security;
+alter table private.removed enable row level security;
 
 -- Start from nothing, whatever the project's defaults are. Signed-out visitors get no access at all.
 revoke all on public.profiles, public.bottles, public.photos, public.favorites, public.memories, public.posts,
@@ -287,7 +340,9 @@ create policy "Delete own comments or those on own posts" on public.comments for
   using (author_id = (select auth.uid())
     or exists (select from public.posts where id = post_id and posts.author_id = (select auth.uid())));
 
-create policy "Own blocks" on public.blocks for select to authenticated using (blocker_id = (select auth.uid()));
+-- Trying to block somebody hidden does not reveal that they exist.
+create policy "Own blocks" on public.blocks for select to authenticated
+  using (blocker_id = (select auth.uid()) and (handle is not null or not private.blocked_by(blocked_id)));
 create policy "Unblock" on public.blocks for delete to authenticated using (blocker_id = (select auth.uid()));
 
 -- Reports can be sent, not read back. The owner reviews them in the dashboard.

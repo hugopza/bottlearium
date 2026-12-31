@@ -1,5 +1,11 @@
 -- Tables, limits and indexes. Privacy rules are in the next migration.
 
+-- Nothing created from here on, now or in a later migration, is open to anybody until it is granted by name.
+alter default privileges revoke execute on functions from public;
+alter default privileges in schema public revoke all on tables from anon, authenticated;
+alter default privileges in schema public revoke all on sequences from anon, authenticated;
+alter default privileges in schema public revoke all on functions from anon, authenticated;
+
 create schema if not exists extensions;
 create extension if not exists pg_trgm with schema extensions;
 
@@ -256,6 +262,9 @@ create table public.blocks (
   blocker_id uuid not null default auth.uid() references public.profiles on delete cascade,
   blocked_id uuid not null references public.profiles on delete cascade,
   created_at timestamptz not null default now(),
+  -- As the blocker knew them. Null if by then they had already blocked the blocker, who could not see them.
+  handle text,
+  name text,
   primary key (blocker_id, blocked_id),
   check (blocker_id <> blocked_id)
 );

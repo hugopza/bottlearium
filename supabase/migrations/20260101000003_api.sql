@@ -54,8 +54,15 @@ $$;
 create function private.like_count(post uuid) returns bigint
 language sql stable security definer set search_path = ''
 as $$
-  select count(*) from public.likes l join public.posts p on p.id = l.post_id
-  where l.post_id = post and private.can_view_post(p.author_id, p.audience)
+  select case when exists (select from public.posts where id = post and private.can_view_post(author_id, audience)) then
+    (select count(*) from public.likes where post_id = post) else 0 end
+$$;
+
+create function private.comment_count(post uuid) returns bigint
+language sql stable security definer set search_path = ''
+as $$
+  select case when exists (select from public.posts where id = post and private.can_view_post(author_id, audience)) then
+    (select count(*) from public.comments where post_id = post and author_id not in (select private.separated_people())) else 0 end
 $$;
 
 create function private.post_json(post uuid) returns jsonb
@@ -68,8 +75,7 @@ as $$
     'likes', private.like_count(p.id),
     'liked', exists (select from public.likes where post_id = p.id and user_id = auth.uid()),
     'saved', exists (select from public.saves where post_id = p.id and user_id = auth.uid()),
-    'comments', (select count(*) from public.comments where post_id = p.id and
-      (author_id = auth.uid() or not private.blocked_with(author_id))))
+    'comments', private.comment_count(p.id))
   from public.posts p join public.bottles b on b.owner_id = p.author_id and b.id = p.bottle_id
   where p.id = post
 $$;
@@ -120,16 +126,26 @@ $$;
 
 -- Posts
 
+-- The latest of each person followed, and of those the latest. Elevated only to read the index: get_feed shows them under the
+-- rules of posts.
+create function private.latest_posts(after text) returns table (id uuid)
+language sql stable security definer rows 21 set search_path = ''
+as $$
+  select latest.id from (
+    select auth.uid() as person union all select followee_id from public.follows where follower_id = auth.uid() and accepted
+  ) people cross join lateral (
+    select p.id, p.published_at from public.posts p where p.author_id = people.person
+      and (after is null or (p.published_at, p.id) < (split_part(after, '|', 1)::timestamptz, split_part(after, '|', 2)::uuid))
+    order by p.published_at desc, p.id desc limit 21
+  ) latest order by latest.published_at desc, latest.id desc limit 21
+$$;
 create function public.get_feed(me uuid, after text default null) returns setof jsonb
 language sql stable set search_path = ''
 as $$
   select private.expect(me);
   select private.post_json(p.id) || jsonb_build_object('cursor', p.published_at::text || '|' || p.id)
-  from public.posts p
-  where (p.author_id = auth.uid()
-      or p.author_id in (select followee_id from public.follows where follower_id = auth.uid() and accepted))
-    and (after is null or (p.published_at, p.id) < (split_part(after, '|', 1)::timestamptz, split_part(after, '|', 2)::uuid))
-  order by p.published_at desc, p.id desc limit 21
+  from private.latest_posts(after) latest join public.posts p on p.id = latest.id
+  order by p.published_at desc, p.id desc
 $$;
 
 create function public.get_posts(me uuid, person uuid, after text default null) returns setof jsonb
@@ -235,8 +251,8 @@ language sql stable security definer set search_path = ''
 as $$
   select private.person_card(p.id) || jsonb_build_object('cursor', p.handle)
   from public.profiles p
-  where auth.uid() is not null and p.search like private.like_pattern(query)
-    and not private.blocked_with(p.id) and (after is null or p.handle > after)
+  where auth.uid() is not null and p.search like (select private.like_pattern(query))
+    and p.id not in (select private.separated_people()) and (after is null or p.handle > after)
   order by p.handle limit 21
 $$;
 
@@ -247,7 +263,7 @@ as $$
   select jsonb_build_object('bottle', private.bottle_json(b), 'owner', private.person_ref(b.owner_id),
     'cursor', b.added_on || '|' || b.id || '|' || b.owner_id)
   from public.bottles b
-  where b.search like private.like_pattern(query) and private.can_view_profile(b.owner_id)
+  where b.search like (select private.like_pattern(query)) and b.owner_id in (select private.visible_people())
     and (after is null or (b.added_on, b.id, b.owner_id) <
       (split_part(after, '|', 1)::date, split_part(after, '|', 2)::uuid, split_part(after, '|', 3)::uuid))
   order by b.added_on desc, b.id desc, b.owner_id desc limit 21
@@ -313,8 +329,8 @@ language plpgsql security definer set search_path = ''
 as $$
 begin
   perform private.lock_people(auth.uid(), person, true);
-  insert into public.blocks (blocker_id, blocked_id)
-  select auth.uid(), p.id from public.profiles p where p.id = person and p.id <> auth.uid() on conflict do nothing;
+  insert into public.blocks (blocker_id, blocked_id, handle, name)
+  select auth.uid(), p.id, case when not private.blocked_by(p.id) then p.handle end, case when not private.blocked_by(p.id) then p.name end from public.profiles p where p.id = person and p.id <> auth.uid() on conflict do nothing;
 end
 $$;
 create function private.report_person(person uuid, reason text) returns void
@@ -331,13 +347,14 @@ language sql set search_path = '' as $$ select private.expect(me); select privat
 create function public.unblock_person(me uuid, person uuid) returns void
 language sql set search_path = '' as $$ select private.expect(me); delete from public.blocks where blocker_id = auth.uid() and blocked_id = person $$;
 
--- Only the people the caller blocked. Nobody learns who has blocked them.
+-- Only the people the caller blocked. Nobody learns who has blocked them, nor what is new about them: those are shown as they were.
 create function private.blocked_people() returns setof jsonb
 language sql stable security definer set search_path = ''
 as $$
-  select jsonb_build_object('id', p.id, 'handle', p.handle, 'name', p.name, 'avatarId', null)
-  from public.blocks b join public.profiles p on p.id = b.blocked_id
-  where b.blocker_id = auth.uid() order by b.created_at desc, p.id
+  select jsonb_build_object('id', p.id, 'handle', case when hidden then b.handle else p.handle end,
+    'name', case when hidden then b.name else p.name end, 'avatarId', null)
+  from public.blocks b join public.profiles p on p.id = b.blocked_id, lateral (select private.blocked_by(p.id) as hidden) by_them
+  where b.blocker_id = auth.uid() and (b.handle is not null or not hidden) order by b.created_at desc, p.id
 $$;
 create function public.get_blocked(me uuid) returns setof jsonb
 language sql stable set search_path = '' as $$ select private.expect(me); select private.blocked_people() $$;
@@ -574,12 +591,16 @@ $$;
 -- The caller's stored files, as {bucket, path}. With unused: only those no longer referenced, a day after upload so that a
 -- save in progress is safe.
 create function private.my_files(unused boolean) returns jsonb
-language sql stable security definer set search_path = ''
+language plpgsql stable security definer set search_path = ''
 as $$
-  select coalesce(jsonb_agg(jsonb_build_object('bucket', o.bucket_id, 'path', o.name)), '[]') from storage.objects o
-  where o.bucket_id in ('photos', 'labels') and starts_with(o.name, auth.uid() || '/')
-    and (not unused or (o.created_at < now() - interval '1 day' and not exists (
-      select from private.my_file_names() n where n.bucket = o.bucket_id and o.name = auth.uid() || '/' || n.id)))
+declare
+  folder text := auth.uid() || '/'; -- In a variable, so that the index on names can be used.
+begin
+  return (select coalesce(jsonb_agg(jsonb_build_object('bucket', o.bucket_id, 'path', o.name)), '[]') from storage.objects o
+    where o.bucket_id in ('photos', 'labels') and starts_with(o.name, folder)
+      and (not unused or (o.created_at < now() - interval '1 day'
+        and (o.bucket_id, o.name) not in (select n.bucket, folder || n.id from private.my_file_names() n))));
+end
 $$;
 create function public.my_files(me uuid, unused boolean default false) returns jsonb
 language plpgsql stable set search_path = ''
@@ -604,5 +625,16 @@ as $$ begin perform private.expect(me); perform private.delete_account(); end $$
 revoke all on all functions in schema public from public, anon, authenticated;
 revoke all on all functions in schema private from public, anon, authenticated;
 grant usage on schema private to authenticated;
-grant execute on all functions in schema public to authenticated;
+-- By name, as the project may have functions of its own in public.
+grant execute on function
+  public.my_profile, public.handle_free, public.create_profile, public.update_profile, public.get_feed,
+  public.get_posts, public.get_saved, public.get_post, public.set_like, public.set_saved, public.get_comments,
+  public.add_comment, public.delete_comment, public.get_person, public.get_followers, public.get_following,
+  public.search_people, public.search_bottles, public.follow_person, public.unfollow_person, public.get_requests,
+  public.answer_request, public.block_person, public.unblock_person, public.get_blocked, public.send_report,
+  public.get_cellar, public.get_favorites, public.set_favorites, public.save_bottle, public.save_memory,
+  public.remove_memory, public.remove_bottle, public.save_photos, public.my_collection, public.my_files,
+  public.delete_account to authenticated;
 grant execute on all functions in schema private to authenticated;
+-- These answer, or lock, about anybody: only for the functions above.
+revoke execute on function private.post_photos, private.is_original, private.lock_people from authenticated;

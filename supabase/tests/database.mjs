@@ -21,7 +21,8 @@ const platform = `
   create schema storage;
   create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
   create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text references storage.buckets, name text,
-    created_at timestamptz default now(), unique (bucket_id, name));
+    metadata jsonb, created_at timestamptz default now(), unique (bucket_id, name));
+  create index name_prefix_search on storage.objects (name text_pattern_ops);
   create function storage.foldername(name text) returns text[] language sql immutable
     as $$ select (string_to_array(name, '/'))[1:array_length(string_to_array(name, '/'), 1) - 1] $$;
   alter table storage.objects enable row level security;
@@ -29,14 +30,23 @@ const platform = `
   grant all on storage.objects, storage.buckets to anon, authenticated;
 `;
 
-export async function openDatabase() {
+/** The files, in order: also what is pasted at once in the dashboard. */
+export const readMigrations = async () => Promise.all((await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()
+  .map((file) => readFile(new URL(file, migrations), 'utf8')));
+
+/** Supabase before any migration. */
+export async function openPlatform() {
   const { PGlite } = await load('@electric-sql/pglite');
   const { pg_trgm } = await load('@electric-sql/pglite/contrib/pg_trgm');
   const db = new PGlite({ extensions: { pg_trgm } });
   await db.exec(platform);
-  for (const file of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) {
-    await db.exec(await readFile(new URL(file, migrations), 'utf8'));
-  }
+  return db;
+}
+
+export async function openDatabase({ before = '' } = {}) {
+  const db = await openPlatform();
+  await db.exec(before);
+  for (const file of await readMigrations()) await db.exec(file);
 
   /** Runs as one signed-in person, or as a visitor when id is null, exactly with their database role. */
   function as(id, work) {
