@@ -322,6 +322,14 @@ export class LocalSocial implements SocialApi {
     this.change((state) => accept ? { accepted: including(state.accepted, personId) } : { declined: including(state.declined, personId) });
   }
 
+  async unblock(personId: string) {
+    this.change((state) => ({ blocked: without(state.blocked, personId) }));
+  }
+
+  async blocked() {
+    return this.read().blocked.flatMap((id) => this.people.find((person) => person.id === id) ?? []).map((person) => this.ref(person)).reverse();
+  }
+
   async block(personId: string) {
     this.change((state) => ({
       blocked: including(state.blocked, personId), following: without(state.following, personId),

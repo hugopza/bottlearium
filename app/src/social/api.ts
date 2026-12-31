@@ -76,6 +76,10 @@ export interface SocialApi {
   requests(): Promise<Person[]>;
   answerRequest(personId: string, accept: boolean): Promise<void>;
   block(personId: string): Promise<void>;
+  /** The follows ended by the block do not come back. */
+  unblock(personId: string): Promise<void>;
+  /** People the user has blocked, latest first. Without pictures. */
+  blocked(): Promise<PersonRef[]>;
   report(target: { personId: string } | { postId: string } | { commentId: string }, reason: string): Promise<void>;
 
   like(postId: string, liked: boolean): Promise<void>;

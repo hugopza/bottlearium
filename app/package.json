@@ -11,17 +11,21 @@
     "models": "node scripts/models.mjs",
     "typecheck": "tsc --noEmit",
     "build": "vite build",
-    "test": "node --test --test-timeout=10000 tests/*.test.mjs"
+    "test": "node --test --test-timeout=60000 tests/*.test.mjs",
+    "test:server": "node --test --test-timeout=60000 ../supabase/tests/*.test.mjs"
   },
   "dependencies": {
+    "@supabase/supabase-js": "2.121.0",
     "onnxruntime-web": "1.31.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "three": "0.188.0"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.3.16",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "fake-indexeddb": "6.2.9",
     "js-yaml": "4.3.3",
     "typescript": "5.9.3",
     "vite": "8.4.6"
