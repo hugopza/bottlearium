@@ -130,7 +130,11 @@ export function createSession(device: Device) {
     if (turn === latest) set(next, id);
   }
 
+  /** The server said that this person, and nobody else, has no account now. */
+  const isGone = (person: string) => state.status === 'newProfile' && who === person && device.storedPerson() === person;
+
   return {
+    isGone,
     // Both ready for useSyncExternalStore.
     getState: () => state,
     subscribe(listener: () => void) {
@@ -211,12 +215,14 @@ export function createSession(device: Device) {
       set({ status: 'signedOut' });
     },
     /**
-     * Deletes everything on the server, for good. If it fails halfway, repeat it. `confirmed` is called as soon as it is done: from
+     * Deletes everything that `person` has on the server, for good, and refuses if the session is of anybody else, or of nobody. If
+     * it fails halfway, repeat it. `confirmed` is called as soon as it is done: from
      * then on nobody can enter the collection of that person on this device, so note it to be removed (leaving.ts). Offer before to
      * keep a copy, with bringAll and keepAll (sync.ts).
      */
-    async deleteAccount(confirmed?: () => void) {
-      try { await mine((server) => server.deleteAccount()); } catch (error) {
+    async deleteAccount(person: string, confirmed?: () => void) {
+      if (who !== person) throw new SessionError('otherPerson');
+      if (!isGone(person)) try { await mine((server) => server.deleteAccount()); } catch (error) {
         // An earlier attempt did it, although its answer was lost.
         if (!(error instanceof SessionError && error.problem === 'noProfile')) throw error;
       }

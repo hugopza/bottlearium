@@ -1,10 +1,10 @@
 // What a deleted account leaves on the device: app/src/social/leaving.ts.
 import assert from 'node:assert/strict';
 import test, { after, before, beforeEach } from 'node:test';
-import { leavingNotes, removeLeft } from '../../app/src/social/leaving.ts';
+import { leavingNotes, removeLeft, sendDeletion } from '../../app/src/social/leaving.ts';
 import { createSession } from '../../app/src/social/session.ts';
 import { saveMemoryAndPublication } from '../../app/src/storage.ts';
-import { bringTo, keepAll, openBase } from '../../app/src/social/sync.ts';
+import { bringTo, openBase } from '../../app/src/social/sync.ts';
 import { openDatabase } from './database.mjs';
 import { bottle, connect, image, memory } from './network.mjs';
 
@@ -38,14 +38,10 @@ async function people(handle) {
 }
 /** Deletes the account through the session, like the screen does. `state`: what happens to the connection while deleting. */
 async function remove(person, state = {}, keep = false) {
-  if (keep) {
-    const [guest, base] = [await openBase(null), await openBase(person)];
-    try { await keepAll(guest, base, await sessionOf(person).session.bringAll(base)); } finally { guest.close(); base.close(); }
-  }
   const { session } = sessionOf(person, state);
   await session.start();
   notes.note(person, 'asked', keep);
-  await session.deleteAccount(() => notes.note(person, 'deleted', keep));
+  await use(person, (base) => sendDeletion(session, base, notes));
 }
 function sessionOf(person, state = {}) {
   const server = connect(d, person, state);
@@ -192,7 +188,7 @@ test('the same bottle with another photo on the device, and with another in the 
   await use(null, ({ store }) => store.saveBottle(wine(mine)));
   await remember(ada, memory((await use(ada, ({ store }) => store.snapshot())).bottles[0].bottle.id, { title: 'Theirs' }));
   // Cut before reaching the server, and again: nothing is copied twice.
-  await assert.rejects(remove(ada, { cutAfter: 1 }, true));
+  await assert.rejects(remove(ada, { before: async (path) => { if (path.endsWith('delete_account')) throw new TypeError('fetch failed'); } }, true));
   const all = await guestHas();
   const photoOf = new Map(all.bottles.map(([, edition, [whole]]) => [edition, whole]));
   assert.deepEqual([all.bottles.length, photoOf.get(undefined)], [3, mine.id]);
@@ -241,7 +237,7 @@ test('the answer to the deletion is lost: trying again works, and what was chang
     openAccount: async () => ({ as: () => ({ ...server, profile: async () => ({ id: ada }) }), signedIn: async () => ada, onSignedIn: () => () => {}, signOut: async () => {} }),
   });
   await again.start();
-  await again.deleteAccount(() => notes.note(ada, 'deleted', true));
+  await use(ada, (base) => sendDeletion(again, base, notes));
   assert.equal(again.getState().status, 'signedOut');
   await removeLeft(notes);
   assert.ok(!(await stored()).some((name) => name.includes(ada)));
@@ -257,4 +253,60 @@ test('while another tab holds the collection, what is deleted from the copy does
   tab.close();
   await removeLeft(notes);
   assert.deepEqual([await guestHas(), notes.of(ada)], [{ bottles: [], memories: [] }, undefined]);
+});
+
+test('another device adds something between two attempts: it is in the copy before the account goes', async () => {
+  const { ada, photos } = await brought('between'), added = image();
+  const { session } = sessionOf(ada, { before: async (path) => { if (path.endsWith('delete_account') && !again) throw new TypeError('fetch failed'); } });
+  let again = false;
+  await session.start();
+  notes.note(ada, 'asked', true);
+  await use(ada, async (base) => {
+    await assert.rejects(sendDeletion(session, base, notes), { problem: 'offline' });
+    const phone = await openBase(ada, 'between-phone');
+    await phone.sync(connect(d, ada).own);
+    const far = bottle('Far', { photo: added });
+    await phone.store.saveBottle(far);
+    await saveMemoryAndPublication(phone.store, memory(far.bottle.id, { title: 'There' }), null);
+    await phone.sync(connect(d, ada).own);
+    phone.close();
+    again = true;
+    await sendDeletion(session, base, notes);
+  });
+  const all = await guestHas();
+  assert.deepEqual(all.bottles, [['Alfa', undefined, photos], ['Far', undefined, [added.id, undefined, undefined]]]);
+  assert.deepEqual(all.memories.map(([title]) => title), ['Diary', 'There']);
+  assert.equal(notes.of(ada).step, 'deleted');
+});
+
+test('if the copy cannot be made again, the account is not deleted', async () => {
+  const { ada } = await brought('nocopy');
+  const paths = [], { session } = sessionOf(ada, { before: async (path) => { paths.push(path); if (path.endsWith('my_collection')) throw new TypeError('fetch failed'); } });
+  await session.start();
+  notes.note(ada, 'asked', true);
+  await use(ada, (base) => assert.rejects(sendDeletion(session, base, notes), { problem: 'offline' }));
+  assert.deepEqual([paths.some((path) => /delete_account|my_files/.test(path)), notes.of(ada).step], [false, 'asked']);
+});
+
+test('on recovering the connection somebody else is signed in, with or without a profile: nobody is deleted', async () => {
+  const { ada } = await brought('expected'), ben = await d.person('expected2'), fresh = crypto.randomUUID();
+  for (const other of [ben, fresh]) for (const keep of [true, false]) {
+    let down = true;
+    const asked = [];
+    const session = createSession({
+      hasServer: true, mayBeSignedIn: () => true, redirectFailed: () => false, codeRefused: () => false, storedPerson: () => down ? ada : other,
+      openAccount: async () => {
+        if (down) throw new TypeError('fetch failed');
+        const as = (id) => { asked.push(id); return { ...connect(d, other, {}, id), profile: async () => other === ben ? { id: ben } : null }; };
+        return { as, signedIn: async () => other, onSignedIn: () => () => {}, signOut: async () => { asked.push('out'); } };
+      },
+    });
+    await session.start();
+    assert.equal(session.person(), ada);
+    down = false;
+    notes.note(ada, 'asked', keep);
+    await use(ada, (base) => assert.rejects(sendDeletion(session, base, notes), { problem: 'otherPerson' }));
+    assert.deepEqual([asked, notes.of(ada)], [[other], { step: 'asked', keep }]);
+  }
+  for (const person of [ada, ben]) assert.equal((await d.rows(person, 'select id from profiles where id = $1', [person])).length, 1);
 });

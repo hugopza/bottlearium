@@ -8,14 +8,14 @@ import type { PersonRef, SocialApi } from './api.ts';
 import type { AccountPart } from './context.ts';
 import { failure, useSession } from './context.ts';
 import { HandleTakenError } from './errors.ts';
-import { leavingKey, leavingNotes, removeLeft } from './leaving.ts';
+import { keepCopy, leavingKey, leavingNotes, removeLeft, sendDeletion } from './leaving.ts';
 import { goBack } from './nav.ts';
 import { Avatar, Empty, PageHead, Status } from './parts.tsx';
 import { refreshQueries, useQuery } from './query.ts';
 import { browserSession, SessionError } from './session.ts';
 import type { Problem } from './session.ts';
 import { cleanHandle, isId, storedPerson } from './supabase.ts';
-import { bringTo, keepAll, openBase, sharedIn } from './sync.ts';
+import { bringTo, openBase, sharedIn } from './sync.ts';
 import type { Base } from './sync.ts';
 import { plural } from './words.ts';
 import './account.css';
@@ -158,7 +158,7 @@ export default function AccountGate({ children }: { children: (account: AccountP
   useEffect(() => {
     // The account was deleted, but the answer was lost.
     const person = storedPerson();
-    if (state.status !== 'newProfile' || !person || deleting.current) return;
+    if (!person || !session.isGone(person) || deleting.current) return;
     const note = leaving.of(person);
     if (note?.step !== 'asked') return;
     leaving.note(person, 'deleted', note.keep);
@@ -452,29 +452,17 @@ function Blocked() {
 /** Sends the deletion. The rest of the app is closed until the server answers, so that nothing is written that would be lost. */
 function Deleting({ base, sync, own, onBack }: { base: Base; sync: Sync; own: { current: boolean }; onBack: () => void }) {
   const person = base.person!;
-  // Another tab is sending it, or the app was opened again without a connection: then it is only sent if the person says so.
+  // Another tab is sending it, or the app was opened again without a connection: then it is only sent if the person says so. That
+  // tab may have been closed, so there is always a way back.
   const [busy, setBusy] = useState(own.current || session.getState().status === 'signedIn');
   const [problem, setProblem] = useState<Problem | undefined>(busy ? undefined : 'offline');
   async function send() {
     own.current = true;
     setBusy(true);
     setProblem(undefined);
-    const keep = leaving.of(person)?.keep ?? true;
     try {
-      leaving.note(person, 'asked', keep);
       await sync.hold();
-      if (session.getState().status === 'offline') await session.start();
-      const { status } = session.getState();
-      if (status === 'offline') throw new SessionError('offline');
-      if (status === 'newProfile') {
-        leaving.note(person, 'deleted', keep);
-        await session.signOut();
-        return;
-      }
-      await session.deleteAccount(() => {
-        leaving.note(person, 'deleted', keep);
-        localStorage.removeItem(laterKey(base));
-      });
+      await sendDeletion(session, base, leaving, () => localStorage.removeItem(laterKey(base)));
     } catch (failed) { setProblem(problemOf(failed)); setBusy(false); }
   }
   useEffect(() => { if (own.current) void send(); }, []);
@@ -489,7 +477,7 @@ function Deleting({ base, sync, own, onBack }: { base: Base; sync: Sync; own: { 
     } else { setProblem('offline'); setBusy(false); }
   }
   return <main className="main"><section className="narrow account">
-    <div className="page-head"><button type="button" className="back-link" aria-label="Torna" disabled={busy} onClick={() => void back()}><Icon name="back" /></button>
+    <div className="page-head"><button type="button" className="back-link" aria-label="Torna" disabled={busy && own.current} onClick={() => void back()}><Icon name="back" /></button>
       <div><h1>Elimina el compte</h1></div></div>
     {busy ? <p role="status">Eliminant…</p> : <>
       <p role="alert">{problem === 'offline' ? offlineText : 'No s’ha pogut eliminar el compte. Torna-ho a provar.'}</p>
@@ -506,11 +494,8 @@ function DeletePage({ base, sync, onAsk }: { base: Base; sync: Sync; onAsk: (kee
     setBusy(true);
     setError('');
     try {
-      if (keep) {
-        // First, what only the account has. If it is already gone, what there is here.
-        const elsewhere = await session.bringAll(base).catch((failed) => { if (problemOf(failed) === 'noProfile') return []; throw failed; });
-        await withGuest((guest) => keepAll(guest, base, elsewhere));
-      }
+      // Also here, although it is done again on sending it: if it cannot be, nothing has to be closed.
+      if (keep) await keepCopy(session, base);
       onAsk(keep);
     } catch (failed) {
       setError(problemOf(failed) === 'offline' ? offlineText : 'No s’ha pogut eliminar el compte. Torna-ho a provar.');

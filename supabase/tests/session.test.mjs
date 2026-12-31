@@ -91,7 +91,7 @@ test('an account that was already deleted counts as deleted', async () => {
   const { session } = setUp({ signedIn: true, person: ada, deleteAccount: failing('no_profile', 'P0001', 400) });
   await session.start();
   let confirmed = false;
-  await session.deleteAccount(() => { confirmed = true; });
+  await session.deleteAccount('a', () => { confirmed = true; });
   assert.deepEqual([confirmed, session.getState().status], [true, 'signedOut']);
 });
 
@@ -141,7 +141,7 @@ test('each person has a collection of their own, and the one without anybody is 
   calls.length = 0;
   await session.sync({ person: 'a', sync: async () => 'synced' });
   assert.deepEqual(calls.filter(([name]) => name === 'as'), [['as', 'a']]);
-  await session.deleteAccount();
+  await session.deleteAccount('b');
   assert.deepEqual([session.getState().status, session.person()], ['signedOut', null]);
 });
 
@@ -152,6 +152,18 @@ test('when the server finds somebody else, the state catches up and nothing is r
   await assert.rejects(session.sync({ person: 'a', sync: failing('other_person', 'P0001', 400) }), { problem: 'otherPerson' });
   assert.deepEqual([session.getState().person.id, session.person()], ['b', 'b']);
   become(ada);
-  await assert.rejects(session.deleteAccount(), { problem: 'otherPerson' });
+  await assert.rejects(session.deleteAccount('b'), { problem: 'otherPerson' });
   assert.equal(session.getState().person.id, 'a');
+});
+
+test('deleting refuses anybody but the person expected, without asking the server', async () => {
+  const ben = { id: 'b', name: 'Ben', handle: 'ben' };
+  for (const now of [{ signedIn: true, person: ben }, { signedIn: true }, { returning: true }]) {
+    const { session, calls } = setUp(now);
+    await session.start();
+    calls.length = 0;
+    let confirmed = false;
+    await assert.rejects(session.deleteAccount('a', () => { confirmed = true; }), { problem: 'otherPerson' });
+    assert.deepEqual([confirmed, calls, session.isGone('a')], [false, [], false]);
+  }
 });

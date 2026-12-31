@@ -1,5 +1,6 @@
+import { SessionError, type AccountSession } from './session.ts';
 import { isId } from './supabase.ts';
-import { keepAll, openBase } from './sync.ts';
+import { keepAll, openBase, type Base } from './sync.ts';
 
 // What an account leaves on this device when it is deleted. It goes the next time that the app opens, when nothing of it is in use,
 // and only once the server has said that the account is gone. What nobody owns, and what belongs to other people, is never touched.
@@ -22,6 +23,29 @@ export function leavingNotes(storage: Kept = localStorage) {
     },
     deleted: () => Object.entries(read()).flatMap(([person, { step }]) => step === 'deleted' && isId(person) ? [person] : []),
   };
+}
+
+type Session = Pick<AccountSession, 'getState' | 'start' | 'person' | 'isGone' | 'bringAll' | 'deleteAccount'>;
+/** Brings everything of the account to the collection of nobody. If it is already gone, what there is here. */
+export async function keepCopy(session: Pick<Session, 'bringAll'>, base: Base) {
+  const elsewhere = await session.bringAll(base).catch((error) => {
+    if (error instanceof SessionError && error.problem === 'noProfile') return [];
+    throw error;
+  });
+  const guest = await openBase(null);
+  try { await keepAll(guest, base, elsewhere); } finally { guest.close(); }
+}
+
+/** Deletes the account of this collection, also when it is not known whether an earlier attempt did. Nothing may change it meanwhile. */
+export async function sendDeletion(session: Session, base: Base, notes = leavingNotes(), confirmed?: () => void) {
+  const person = base.person!, keep = notes.of(person)?.keep ?? true;
+  notes.note(person, 'asked', keep);
+  if (session.getState().status === 'offline') await session.start();
+  if (session.getState().status === 'offline') throw new SessionError('offline');
+  if (session.person() !== person && !session.isGone(person)) throw new SessionError('otherPerson');
+  // Every time: another device may have added something since the last attempt.
+  if (keep) await keepCopy(session, base);
+  await session.deleteAccount(person, () => { notes.note(person, 'deleted', keep); confirmed?.(); });
 }
 
 /** Whether it is gone by now. Another tab may still hold it: then it goes when that one closes. */
