@@ -25,6 +25,7 @@ export function Search({ tab = '' }: { tab?: string }) {
     <nav className="tabs" aria-label="Què vols cercar">{tabs.map(([id, label]) => <a key={id} href={`#/cerca${id && `/${id}`}`}
       aria-current={tab === id ? 'page' : undefined} onClick={(event) => {
         // Changing tab is not a step to go back through.
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         replacePath(event.currentTarget.href);
       }}>{label}</a>)}</nav>

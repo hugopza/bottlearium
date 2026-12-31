@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useMemo, useRef, useState } from 'react';
 import { bottleMetadata, bottleName, categories, displayDate } from './model.ts';
 import type { BottleView, MemoryEntry, Publication } from './model.ts';
 import type { CollectionStore } from './storage.ts';
@@ -15,23 +15,36 @@ const Cellar3D = lazy(() => import('./Cellar3D.tsx'));
 export type Collection = Awaited<ReturnType<CollectionStore['snapshot']>>;
 
 const recentMemories = (memories: MemoryEntry[]) => [...memories].sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
+const emptyFilters = { query: '', category: '', origin: '' };
 
 /** The user's collection, or somebody else's to look at. */
 export function Cellar({ bottles, show3D, initialBottleId, person }: {
   bottles: BottleView[]; show3D: boolean; initialBottleId?: string; person?: Person;
 }) {
-  const [query, setQuery] = useState('');
-  const [category, setCategory] = useState('');
-  const [origin, setOrigin] = useState('');
+  const [filters, setFilters] = useState<typeof emptyFilters>(() => history.state?.cellarFilters ?? emptyFilters);
   const [selected, setSelected] = useState(() => bottles.find(({ bottle }) => bottle.id === initialBottleId)?.bottle.id ?? null);
   const base = person ? personHref(person.handle, 'vinoteca') : '#/vinoteca';
   const hrefOf = (id: string) => person ? personHref(person.handle, `ampolla/${id}`) : `#/ampolla/${id}`;
-  const origins = [...new Set(bottles.flatMap(({ product }) => product.origin ? [product.origin] : []))]
-    .sort((a, b) => a.localeCompare(b, 'ca'));
-  const visible = bottles.filter((view) => (
-    (!category || view.product.category === category) && (!origin || view.product.origin === origin) &&
-    normalize([bottleName(view), view.product.producer, bottleMetadata(view)].join(' ')).includes(normalize(query))
-  )).sort((a, b) => b.bottle.addedAt.localeCompare(a.bottle.addedAt) || bottleName(a).localeCompare(bottleName(b), 'ca'));
+  const origins = useMemo(() => [...new Set(bottles.flatMap(({ product }) => product.origin ? [product.origin] : []))]
+    .sort((a, b) => a.localeCompare(b, 'ca')), [bottles]);
+  const searchable = useMemo(() => show3D ? [] : bottles.map((view) => {
+    const name = bottleName(view);
+    const metadata = bottleMetadata(view);
+    return { view, name, metadata, search: normalize([name, view.product.producer, metadata].join(' ')) };
+  }).sort((a, b) => b.view.bottle.addedAt.localeCompare(a.view.bottle.addedAt) || a.name.localeCompare(b.name, 'ca')), [bottles, show3D]);
+  const { query, category } = filters;
+  const origin = origins.includes(filters.origin) ? filters.origin : '';
+  const search = normalize(query);
+  const visible = searchable.filter(({ view, search: text }) => (
+    (!category || view.product.category === category) && (!origin || view.product.origin === origin) && text.includes(search)
+  ));
+
+  function updateFilter(field: keyof typeof emptyFilters, value: string) {
+    const next = { ...filters, [field]: value };
+    // Keep filters with the current history entry so returning from a bottle restores the list.
+    history.replaceState({ ...history.state, cellarFilters: next }, '');
+    setFilters(next);
+  }
 
   if (show3D) return <Suspense fallback={<div className="cellar-3d"><p role="status">Carregant la vista 3D…</p></div>}>
     <Cellar3D bottles={bottles} selectedBottleId={selected} onSelect={setSelected} visiting={Boolean(person)}
@@ -50,24 +63,24 @@ export function Cellar({ bottles, show3D, initialBottleId, person }: {
       </div>
     </div>
     <label className="search"><Icon name="search" size={20} /><span className="sr-only">Cerca una ampolla</span>
-      <input type="search" placeholder="Cerca una ampolla" value={query} onChange={(event) => setQuery(event.target.value)} />
+      <input type="search" placeholder="Cerca una ampolla" value={query} onChange={(event) => updateFilter('query', event.target.value)} />
     </label>
     <div className="filters fields">
-      <label><span className="sr-only">Categoria</span><select value={category} onChange={(event) => setCategory(event.target.value)}>
+      <label><span className="sr-only">Categoria</span><select value={category} onChange={(event) => updateFilter('category', event.target.value)}>
         <option value="">Totes les categories</option>
         {Object.entries(categories).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
       </select></label>
-      <label><span className="sr-only">Regió d’origen</span><select value={origin} onChange={(event) => setOrigin(event.target.value)}>
+      <label><span className="sr-only">Regió d’origen</span><select value={origin} onChange={(event) => updateFilter('origin', event.target.value)}>
         <option value="">Totes les regions</option>
         {origins.map((label) => <option key={label}>{label}</option>)}
       </select></label>
     </div>
     <ul className="bottle-list">
-      {visible.map((view) => <li key={view.bottle.id}><a href={hrefOf(view.bottle.id)}>
+      {visible.map(({ view, name, metadata }) => <li key={view.bottle.id}><a href={hrefOf(view.bottle.id)}>
         <span className="list-art"><BottleArt view={view} /></span>
-        <span className="row-copy"><strong>{bottleName(view)}</strong>
+        <span className="row-copy"><strong>{name}</strong>
           {view.product.producer && <span>{view.product.producer}</span>}
-          <small>{bottleMetadata(view)}</small>
+          <small>{metadata}</small>
         </span>
       </a>{!person && <FavoriteButton view={view} />}</li>)}
     </ul>
@@ -88,12 +101,15 @@ export function PersonCellar({ handle, show3D, initialBottleId }: { handle: stri
 function VisibleCellar({ person, ...view }: { person: Person; show3D: boolean; initialBottleId?: string }) {
   const { api } = useSession();
   const { value, ...status } = useQuery(`cellar:${person.id}`, () => api.cellar(person.id));
-  return value ? <Cellar bottles={value} person={person} {...view} /> : <Status {...status} />;
+  return value ? <Cellar bottles={value} person={person} {...view} /> : <section className="narrow">
+    <PageHead title="Vinoteca" back={personHref(person.handle)} /><Status {...status} />
+  </section>;
 }
 
 export function MemoryList({ memories, bottles }: Pick<Collection, 'memories' | 'bottles'>) {
+  const byId = useMemo(() => new Map(bottles.map((view) => [view.bottle.id, view])), [bottles]);
   return memories.length ? <ul className="memory-list">{recentMemories(memories).map((memory) => {
-    const view = bottles.find(({ bottle }) => bottle.id === memory.bottleId);
+    const view = byId.get(memory.bottleId);
     return <li key={memory.id}><a href={`#/record/${memory.id}`}>
       <span><strong>{memory.title || (view ? bottleName(view) : 'Record')}</strong><small>{displayDate(memory.date)}</small></span>
       <Icon name="arrow" size={17} />
@@ -102,18 +118,22 @@ export function MemoryList({ memories, bottles }: Pick<Collection, 'memories' | 
 }
 
 function useAction(refresh: () => Promise<void>) {
+  const running = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function run(action: () => Promise<unknown>, next?: string) {
-    if (busy) return;
+    if (running.current) return;
+    running.current = true;
+    const route = location.hash;
+    const position = history.state?.position;
     setBusy(true);
     setError('');
     try {
       await action();
       await refresh();
-      if (next) location.hash = next;
+      if (next && location.hash === route && history.state?.position === position) location.hash = next;
     } catch { setError('No s’ha pogut completar l’acció. Torna-ho a provar.'); }
-    finally { setBusy(false); }
+    finally { running.current = false; setBusy(false); }
   }
   return { busy, error, run };
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { BottleImage } from '../BottleImage.tsx';
 import { bottleMetadata, bottleName, displayDate } from '../model.ts';
@@ -46,7 +46,9 @@ function Favorites({ person }: { person: Person }) {
   const byId = new Map(collection.bottles.map((view) => [view.bottle.id, view]));
   const chosen = own ? favorites.flatMap((id) => byId.get(id) ?? []) : marked.value;
   const everything = own ? collection.bottles : all.value;
-  if (!chosen || !everything) return <div className="shelf-section" />;
+  if (!chosen || !everything) return <div className="shelf-section">
+    <Status loaded={false} failed={marked.failed || all.failed} />
+  </div>;
   const latest = [...everything].sort((a, b) => b.bottle.addedAt.localeCompare(a.bottle.addedAt)).slice(0, 12);
   const shown = chosen.length ? chosen : latest;
   const list = own ? '#/vinoteca' : personHref(person.handle, 'vinoteca');
@@ -63,13 +65,16 @@ function Favorites({ person }: { person: Person }) {
 
 function OwnRecords() {
   const { collection: { memories, bottles, publications } } = useSession();
-  const shared = new Set(publications.map(({ memoryId }) => memoryId));
-  const tiles = memories.flatMap((memory): Tile[] => {
-    const view = bottles.find(({ bottle }) => bottle.id === memory.bottleId);
-    return view ? [{
-      id: memory.id, href: `#/record/${memory.id}`, date: memory.date, title: memory.title, view, picture: memory.photos[0]?.blob, hidden: !shared.has(memory.id),
-    }] : [];
-  });
+  const tiles = useMemo(() => {
+    const shared = new Set(publications.map(({ memoryId }) => memoryId));
+    const byId = new Map(bottles.map((view) => [view.bottle.id, view]));
+    return memories.flatMap((memory): Tile[] => {
+      const view = byId.get(memory.bottleId);
+      return view ? [{
+        id: memory.id, href: `#/record/${memory.id}`, date: memory.date, title: memory.title, view, picture: memory.photos[0]?.blob, hidden: !shared.has(memory.id),
+      }] : [];
+    });
+  }, [memories, bottles, publications]);
   return tiles.length ? <Mosaic tiles={tiles} /> : <Empty title="Encara no hi ha records"><a className="button primary" href="#/escaneja">Escaneja una ampolla</a></Empty>;
 }
 
@@ -143,7 +148,10 @@ export function PeopleList({ handle, list }: { handle: string; list: 'followers'
   const own = person?.relation === 'self';
   return <section className="narrow">
     <PageHead title={words[list].title} subtitle={person && meaning[list](own ? undefined : person.name)} back={own ? '#/perfil' : personHref(handle)} />
-    {person ? <People key={person.id} person={person} list={list} own={own} /> : <Status loaded={loaded} failed={failed} />}
+    {person ? <People key={person.id} person={person} list={list} own={own} /> : <>
+      <Status loaded={loaded} failed={failed} />
+      {loaded && <Empty title="Aquest perfil no està disponible" />}
+    </>}
   </section>;
 }
 
@@ -163,20 +171,39 @@ function People({ person, list, own }: { person: Person; list: 'followers' | 'fo
 }
 
 export function Requests() {
-  const { api, notify } = useSession();
+  const { api } = useSession();
   const { value, ...status } = useQuery('requests', () => api.requests());
-  async function answer(person: Person, accept: boolean) {
-    try { await api.answerRequest(person.id, accept); refreshQueries(); } catch { notify(failure); }
-  }
   return <section className="narrow">
     <PageHead title="Sol·licituds" subtitle="Persones que volen seguir-te" back="#/perfil" />
     <Status {...status} />
-    <ul className="people">{value?.map((person) => <PersonRow key={person.id} person={person} subtitle={<>@{person.handle} <ExampleTag person={person} /></>}>
-      <button type="button" className="button primary small" aria-label={`Accepta ${person.name}`} onClick={() => void answer(person, true)}>Accepta</button>
-      <button type="button" className="button secondary small" aria-label={`Rebutja ${person.name}`} onClick={() => void answer(person, false)}>Rebutja</button>
-    </PersonRow>)}</ul>
+    <ul className="people">{value?.map((person) => <RequestRow key={person.id} person={person} />)}</ul>
     {value && !value.length && <Empty title="Cap sol·licitud pendent" />}
   </section>;
+}
+
+function RequestRow({ person }: { person: Person }) {
+  const { api, notify } = useSession();
+  const answering = useRef(false);
+  const [busy, setBusy] = useState(false);
+
+  async function answer(accept: boolean) {
+    if (answering.current) return;
+    answering.current = true;
+    setBusy(true);
+    try {
+      await api.answerRequest(person.id, accept);
+      refreshQueries();
+    } catch {
+      answering.current = false;
+      setBusy(false);
+      notify(failure);
+    }
+  }
+
+  return <PersonRow person={person} subtitle={<>@{person.handle} <ExampleTag person={person} /></>}>
+    <button type="button" className="button primary small request-action" aria-label={`Accepta ${person.name}`} disabled={busy} onClick={() => void answer(true)}>Accepta</button>
+    <button type="button" className="button secondary small request-action" aria-label={`Rebutja ${person.name}`} disabled={busy} onClick={() => void answer(false)}>Rebutja</button>
+  </PersonRow>;
 }
 
 export function OrderFavorites() {
@@ -246,50 +273,66 @@ export function EditProfile() {
 
 function ProfileForm({ me }: { me: Person }) {
   const { api } = useSession();
-  const [avatar, setAvatar] = useState<Picture | undefined>(me.avatar);
-  const [busy, setBusy] = useState(false);
+  const operation = useRef<'photo' | 'save'>(undefined);
+  const [busy, setBusy] = useState<'photo' | 'save'>();
+  const [avatar, setAvatar] = useState<Blob | null>();
   const [error, setError] = useState('');
+  const preview = avatar === undefined ? me.avatar : avatar ?? undefined;
+
+  async function chooseAvatar(file: File) {
+    if (operation.current) return;
+    operation.current = 'photo';
+    setBusy('photo');
+    setError('');
+    try { setAvatar(await squarePhoto(file)); }
+    catch { setError('Aquesta foto no s’ha pogut obrir. Prova un altre fitxer.'); }
+    finally {
+      operation.current = undefined;
+      setBusy(undefined);
+    }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
-    const data = new FormData(event.currentTarget);
+    if (operation.current) return;
+    const form = event.currentTarget;
+    const path = location.hash;
+    const data = new FormData(form);
     const text = (name: string) => String(data.get(name) ?? '').trim();
     if (!text('name')) { setError('Escriu un nom.'); return; }
-    setBusy(true);
+    operation.current = 'save';
+    setBusy('save');
     setError('');
     try {
       await api.updateMe({
         name: text('name'), handle: text('handle').toLowerCase(), bio: text('bio'), isPrivate: data.has('isPrivate'),
-        ...(avatar !== me.avatar && { avatar: avatar ?? null }),
+        ...(avatar !== undefined && { avatar }),
       });
       refreshQueries();
-      goBack('#/perfil');
+      if (form.isConnected && location.hash === path) goBack('#/perfil');
     } catch (failed) {
       setError(failed instanceof HandleTakenError ? 'Aquest àlies ja el fa servir algú altre.' : failure);
-      setBusy(false);
+      operation.current = undefined;
+      setBusy(undefined);
     }
   }
 
   return <form className="editor" onSubmit={submit}>
     <div className="avatar-edit">
-      <Avatar person={{ ...me, avatar }} size={92} />
+      <Avatar person={{ ...me, avatar: preview }} size={92} />
       <div className="actions">
-        <FilePicker disabled={busy} onFiles={([file]) => {
-          setError('');
-          squarePhoto(file).then(setAvatar, () => setError('Aquesta foto no s’ha pogut obrir. Prova un altre fitxer.'));
-        }}>Tria una foto</FilePicker>
-        {avatar && <button type="button" className="button secondary" onClick={() => setAvatar(undefined)}>Treu la foto</button>}
+        <FilePicker disabled={Boolean(busy)} onFiles={([file]) => { void chooseAvatar(file); }}>Tria una foto</FilePicker>
+        {preview && <button type="button" className="button secondary" disabled={Boolean(busy)} onClick={() => setAvatar(null)}>Treu la foto</button>}
       </div>
     </div>
-    <label>Nom <input name="name" required maxLength={50} defaultValue={me.name} autoComplete="off" /></label>
+    <label>Nom <input name="name" required maxLength={50} defaultValue={me.name} autoComplete="off" disabled={busy === 'save'} /></label>
     <label>Àlies <input name="handle" required minLength={3} maxLength={30} pattern="[A-Za-z0-9._]+" title="Lletres sense accents, xifres, punts i guions baixos"
-      autoCapitalize="none" autoComplete="off" spellCheck={false} defaultValue={me.handle} /></label>
-    <label>Bio <textarea name="bio" rows={2} maxLength={150} defaultValue={me.bio} /></label>
-    <div><label className="switch"><input type="checkbox" role="switch" name="isPrivate" defaultChecked={me.isPrivate} /> Perfil privat</label>
+      autoCapitalize="none" autoComplete="off" spellCheck={false} defaultValue={me.handle} disabled={busy === 'save'} /></label>
+    <label>Bio <textarea name="bio" rows={2} maxLength={150} defaultValue={me.bio} disabled={busy === 'save'} /></label>
+    <div><label className="switch"><input type="checkbox" role="switch" name="isPrivate" defaultChecked={me.isPrivate} disabled={busy === 'save'} /> Perfil privat</label>
       <p className="muted">Només qui acceptis veurà les teves ampolles i records.</p></div>
     {error && <p role="alert">{error}</p>}
-    <button className="button primary wide" disabled={busy}>Desa</button>
+    <button className="button primary wide" disabled={Boolean(busy)}>Desa</button>
   </form>;
 }
 
@@ -316,6 +359,8 @@ function BottleOf({ person, id, back }: { person: Person; id: string; back: stri
       {view.product.producer && <p>{view.product.producer}</p>}
       <p className="muted">{bottleMetadata(view)}</p>
       <a className="owner" href={personHref(person.handle)}><Avatar person={person} size={28} /> A la vinoteca de {person.name}</a></div>
+    <Status loaded={posts.loaded} failed={posts.failed} />
     {about.map((post) => <PostCard key={post.id} post={post} />)}
+    <More load={posts.more} />
   </section>;
 }

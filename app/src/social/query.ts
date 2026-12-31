@@ -69,7 +69,7 @@ export function usePages<T>(key: string, load: (after?: string) => Promise<Page<
       const before = cache.get(key)?.value as Page<T>;
       if (before.next === next) cache.set(key, { value: { items: [...before.items, ...added.items], next: added.next }, failed: false });
       notify();
-    } catch { /* The end of the list asks again when it comes back into view. */ }
+    } catch { await new Promise((resolve) => setTimeout(resolve, 5000)); } // The end of the list may still be in view: it asks again, but not at once.
     finally { setLoading(false); }
   }, [key, next, loading]);
   return { items: value?.items ?? [], loaded, failed, more: next ? more : undefined };

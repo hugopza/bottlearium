@@ -13,6 +13,7 @@ export function Shelf({ id, bottles, hrefOf }: { id: string; bottles: BottleView
   const track = useRef<HTMLUListElement>(null);
   const drag = useRef<{ x: number; left: number; moved: boolean; speed: number; time: number; lastX: number }>(undefined);
   const dragged = useRef(false);
+  const stopGlide = useRef<() => void>(undefined);
   const last = bottles.length - 1;
   const [center, setCenter] = useState(() => Math.min(last, places.get(id) ?? Math.min(2, Math.floor(last / 2))));
   const current = bottles[Math.min(center, last)];
@@ -48,7 +49,12 @@ export function Shelf({ id, bottles, hrefOf }: { id: string; bottles: BottleView
     const onResize = () => { slideTo(places.get(id) ?? 0, false); };
     list.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', onResize);
-    return () => { cancelAnimationFrame(frame); list.removeEventListener('scroll', onScroll); window.removeEventListener('resize', onResize); };
+    return () => {
+      stopGlide.current?.();
+      cancelAnimationFrame(frame);
+      list.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onResize);
+    };
   }, [id, bottles.length]);
 
   // Touch scrolls by itself. Only the mouse needs help to drag.
@@ -66,6 +72,7 @@ export function Shelf({ id, bottles, hrefOf }: { id: string; bottles: BottleView
       if (Math.abs(event.clientX - state.x) < 5) return;
       state.moved = true;
       dragged.current = true;
+      stopGlide.current?.();
       list.setPointerCapture(event.pointerId);
       list.classList.add('dragging');
     }
@@ -84,29 +91,45 @@ export function Shelf({ id, bottles, hrefOf }: { id: string; bottles: BottleView
     const speed = event.timeStamp - state.time > 80 ? 0 : state.speed;
     slideTo(nearest(list.scrollLeft + speed * 260));
     // Snapping waits for the glide, or it would jump to the nearest bottle.
-    const settle = () => list.classList.remove('dragging');
-    if ('onscrollend' in list) list.addEventListener('scrollend', settle, { once: true });
-    setTimeout(settle, 700);
+    const settle = () => {
+      clearTimeout(timer);
+      list.removeEventListener('scrollend', settle);
+      list.classList.remove('dragging');
+      stopGlide.current = undefined;
+    };
+    const timer = window.setTimeout(settle, 700);
+    stopGlide.current = settle;
+    list.addEventListener('scrollend', settle);
+  }
+
+  function cancelDrag() {
+    if (drag.current?.moved) track.current?.classList.remove('dragging');
+    drag.current = undefined;
   }
 
   function onClick(event: MouseEvent, index: number) {
+    if (!event.detail || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     if (dragged.current) { event.preventDefault(); return; }
-    if (event.detail && index !== center) { event.preventDefault(); slideTo(index); }
+    if (index !== center) { event.preventDefault(); slideTo(index); }
   }
 
-  function onKeyDown(event: KeyboardEvent) {
-    const next = { ArrowLeft: center - 1, ArrowRight: center + 1, Home: 0, End: last }[event.key];
-    if (next === undefined || next < 0 || next > last) return;
+  function onKeyDown(event: KeyboardEvent, index: number) {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const next = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: last }[event.key];
+    if (next === undefined) return;
     event.preventDefault();
+    if (next < 0 || next > last) return;
     (track.current!.children[next].firstElementChild as HTMLElement).focus({ preventScroll: true });
     slideTo(next);
   }
 
   return <div className="shelf">
-    <ul ref={track} className="shelf-track" onKeyDown={onKeyDown} onDragStart={(event) => event.preventDefault()}
-      onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}>
+    <ul ref={track} className="shelf-track" onDragStart={(event) => event.preventDefault()}
+      onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={cancelDrag}
+      onLostPointerCapture={cancelDrag} onPointerLeave={() => { if (!drag.current?.moved) cancelDrag(); }}>
       {bottles.map((view, index) => <li key={view.bottle.id}>
-        <a href={hrefOf(view)} tabIndex={index === center ? 0 : -1} aria-label={bottleName(view)} draggable={false} onClick={(event) => onClick(event, index)}>
+        <a href={hrefOf(view)} tabIndex={index === center ? 0 : -1} aria-label={bottleName(view)} draggable={false}
+          onClick={(event) => onClick(event, index)} onKeyDown={(event) => onKeyDown(event, index)}>
           {Math.abs(index - center) <= around && <BottleImage view={view} />}
         </a>
       </li>)}
