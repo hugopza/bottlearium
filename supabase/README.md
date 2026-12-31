@@ -65,7 +65,9 @@ Files run out first, so only small copies go up (JPEG, quality 0.75). Full-size 
 
 That is about 440 KB a bottle: some 2,300 bottles in 1 GB, among everybody, fewer with photos of memories. The weights are estimates to measure with real photos. If space gets short, stop uploading the back label first: its text is already in the form. The buckets refuse photos over 1 MB and labels over 256 KB.
 
-With no backups, export the database now and then, and tell people that the copy on their device matters.
+The address of a photo is signed for an hour and reused for 48 minutes, also between openings (`app/src/social/links.ts`), so the browser does not download it again. Blocking somebody drops theirs, and signing out drops all.
+
+With no backups, export the database now and then, delete each export within 30 days as the privacy page says, and tell people that the copy on their device matters.
 
 ## Privacy rules
 
@@ -79,6 +81,7 @@ With no backups, export the database now and then, and tell people that the copy
 - Per account: 60 comments an hour, 30 reports a day (one of each thing), 3,000 files and 300 MB, 3,000 bottles and 5,000 memories. Uploads sent at the same instant can go slightly over, as Storage checks before it writes.
 - Nothing is open by default: a later migration has to grant by name each table and function that the app uses.
 - Deleting the account deletes its files and then every row about it, including reports.
+- The files of photos that were removed, or replaced, go once per opening of the app, if they were uploaded more than a day before.
 
 ## Collections and devices
 
@@ -97,11 +100,96 @@ What the screens have to do (`app/src/social/Account.tsx` does it, and is only l
 - When somebody takes a photo away or replaces it in a form, call `base.removePhotos(id, [photo ids])` before saving the rest. Saving without a photo does not remove it.
 - `otherPerson`, from any call: nothing was done, and `session.getState()` is already that of the person who is signed in now. Never repeat it on its own.
 - After signing in, if the collection of nobody has something of the person's, ask whether to copy it to the account. Show the list of `sharedIn(guest, base)`, each with its audience and place: only those they choose are shared, with `bringTo(base, guest, [ids])`. Never do it by default. It is a copy: nothing is ever deleted from the first collection, and each keeps its own photo of a bottle that both had. Repeating it, or going back, brings only what is new or changed. What was changed or deleted in the second stays that way. It returns the ids of what changed in both, to say so. Example bottles without memories, even edited ones, are not copied. Only the collection of nobody has examples.
+- Signing out leaves the collection on the device, unless the person asks for it to go. That is only offered when nothing is left to upload. It goes the next time that the app opens (`removeForgotten`, in `leaving.ts`), which checks it again: if anything is not in the account by then, it stays.
 - Not done yet: emptying the collection of nobody. It has to be an action of its own, asked for by the person, and never part of `bringTo` nor of signing in.
 - A memory read from `store` carries, unseen, how it was shared by then. If a form saves it with that same sharing, the current one is kept, in case it was reduced meanwhile. So a form must save a copy made with `{ ...memory }`, not rebuild it field by field.
 - Before deleting the account, offer to keep the collection, with `keepCopy` and `sendDeletion` (`leaving.ts`), which copies again before each attempt. `session.deleteAccount(person)` refuses if the session is of anybody else. The copy is not `bringTo`: everything of the account is kept, both versions when in doubt, and if anything cannot be kept it fails and the account must not be deleted. While the answer to the deletion is not known, nothing can be changed. Once the server confirms, `leaving.ts` notes it, and the next time the app opens it copies what was still changed in another tab and removes the collection of that person from this device. Other devices keep theirs, where nobody can open it from the app.
 
-Each sync reads the whole collection as text (not the photos). That is fine for hundreds of bottles; with many thousands, read only what changed.
+Each sync reads the whole collection as text (not the photos). While the app is open, it is not repeated within a minute without something to send (`app/src/social/keep.ts`). That is fine for hundreds of bottles; with many thousands, read only what changed.
+
+## Open to the public
+
+The privacy and terms pages (`app/legal/`) say who is responsible. That is not in this repository: set `VITE_CONTACT_NAME` and `VITE_CONTACT_EMAIL` in Vercel, for Production, and deploy again. Without both, the build warns, and `/privacitat`, `/condicions`, their links, the 18+ line and its confirmation are left out. Whatever changes in what the app stores or whom it contacts has to change there too.
+
+## Reports and moderation
+
+Nothing tells you that a report has arrived, so look every few days. Reports from people without an account come by email. The app has no screen for this, on purpose: everything is done in the project's dashboard, where only its owner enters. In **SQL Editor**, run these one at a time, replacing the word in capitals between the quotes with the id. The first only reads. The others change things for good.
+
+```sql
+-- See the reports, the newest first
+select r.id as report_id, r.created_at, r.reason, who.handle as reported_by, (select email from auth.users where id = r.reporter_id) as reporter_email,
+  about.handle as about, about.id as person_id, (select email from auth.users where id = about.id) as person_email, r.post_id, r.comment_id,
+  case when r.comment_id is not null then c.body when r.post_id is not null then concat_ws(' | ', p.title, p.comment, p.location)
+    else concat_ws(' | ', about.name, about.bio) end as text,
+  case when r.post_id is not null then array(select p.author_id || '/' || photo from unnest(p.photo_ids) as photo)
+    when r.person_id is not null and about.avatar_id is not null then array[about.id || '/' || about.avatar_id] end as photos
+from public.reports r
+left join public.comments c on c.id = r.comment_id
+left join public.posts p on p.id = r.post_id
+join public.profiles who on who.id = r.reporter_id
+join public.profiles about on about.id = coalesce(r.person_id, p.author_id, c.author_id)
+order by r.created_at desc;
+```
+
+`photos` are paths in **Storage > photos**, where they can be seen. Before removing anything, copy the row: a report goes with what it is about.
+
+```sql
+-- Withdraw a post. The memory stays, private, with its author, who could share it again
+update public.memories m set audience = null, precision = null
+from public.posts p where p.id = 'POST_ID' and m.owner_id = p.author_id and m.id = p.memory_id;
+```
+
+```sql
+-- Delete a comment
+delete from public.comments where id = 'COMMENT_ID';
+```
+
+```sql
+-- Empty a profile: name, bio and picture
+update public.profiles set name = 'Perfil', bio = '', avatar_id = null where id = 'PERSON_ID';
+```
+
+```sql
+-- Close a report that needs nothing
+delete from public.reports where id = 'REPORT_ID';
+```
+
+If the picture itself is illegal, delete its file too, in **Storage > photos**. The device of whoever took it keeps its own copy.
+
+**To suspend somebody**, in **Authentication > Users**, open the person and choose **Ban user**, for as long as needed. They cannot enter again, but an app already open may go on for up to an hour, and what they published stays. **To close the account** of somebody who must not return, ban them for many years first, so that the same Google account cannot sign up again. An hour later, remove all the rest: run this, and then delete the folder with their id in both **Storage > photos** and **Storage > labels**. Deleting the user instead would let them come back.
+
+```sql
+-- Remove everything of somebody, except the account that keeps them banned
+delete from public.profiles where id = 'PERSON_ID';
+```
+
+Then write, as the terms promise and the EU's Digital Services Act asks of any host (Regulation 2022/2065):
+
+- To whoever reported it by email: that it has arrived; and later, what was decided and how to object. To whoever reported it in the app, the decision.
+- To whom it affects, no later than when it is done: what was removed or suspended, and for how long; the facts, and whether it came from a report (not whose, unless it cannot be avoided); the law or the rule of the terms that it breaks, and why; that no automatic means were used; and that they can answer to have it looked at again, or go to court.
+- To the police, at once, if it suggests a crime that threatens somebody's life or safety. Then do not delete it without asking them.
+
+**When somebody asks for their data**, from the address of their account, send them the result of this, and their folder in **Storage > photos**, within a month:
+
+```sql
+-- Everything about somebody
+select jsonb_pretty(jsonb_build_object(
+  'account', (select jsonb_build_object('email', u.email, 'google', to_jsonb(u) -> 'raw_user_meta_data', 'created', to_jsonb(u) -> 'created_at', 'last_sign_in', to_jsonb(u) -> 'last_sign_in_at') from auth.users u where u.id = me.id),
+  'profile', to_jsonb(me) - 'search',
+  'bottles', (select jsonb_agg(to_jsonb(b) - array['search', 'identity', 'change']) from public.bottles b where b.owner_id = me.id),
+  'memories', (select jsonb_agg(to_jsonb(m) - 'change') from public.memories m where m.owner_id = me.id),
+  'photos', (select jsonb_agg(to_jsonb(f)) from public.photos f where f.owner_id = me.id),
+  'favourites', (select jsonb_agg(f.bottle_id order by f.position) from public.favorites f where f.owner_id = me.id),
+  'posts', (select jsonb_agg(to_jsonb(p)) from public.posts p where p.author_id = me.id),
+  'comments', (select jsonb_agg(to_jsonb(c)) from public.comments c where c.author_id = me.id),
+  'likes', (select jsonb_agg(to_jsonb(l)) from public.likes l where l.user_id = me.id),
+  'saved', (select jsonb_agg(to_jsonb(s)) from public.saves s where s.user_id = me.id),
+  'follows', (select jsonb_agg(to_jsonb(f)) from public.follows f where me.id in (f.follower_id, f.followee_id)),
+  'blocked', (select jsonb_agg(to_jsonb(b)) from public.blocks b where b.blocker_id = me.id),
+  'reports', (select jsonb_agg(to_jsonb(r)) from public.reports r where r.reporter_id = me.id)
+)) as data
+from public.profiles me where me.id = 'PERSON_ID';
+```
 
 ## Only on the real project
 
