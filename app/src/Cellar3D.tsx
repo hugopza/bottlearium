@@ -70,6 +70,17 @@ export default function Cellar3D({ bottles, selectedBottleId, onSelect, onOpenBo
   useEffect(() => {
     if (cellar && cellar.selected !== selectedBottleId) cellar.select(selectedBottleId);
   }, [cellar, selectedBottleId]);
+  // A second tap on the bottle opens it; from the keyboard, its name does, and the arrows turn it.
+  useEffect(() => {
+    if (!cellar || view !== 'inspect') return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const turn = { ArrowLeft: -0.26, ArrowRight: 0.26 }[event.key];
+      if (turn) cellar.rotate(cellar.angle + turn); else if (event.key === 'Escape') cellar.back(); else return;
+      event.preventDefault();
+    };
+    addEventListener('keydown', onKeyDown);
+    return () => removeEventListener('keydown', onKeyDown);
+  }, [cellar, view]);
 
   if (failed) return <div className="pending-3d">
     <img src="/cellar.webp" alt="" />
@@ -87,9 +98,9 @@ export default function Cellar3D({ bottles, selectedBottleId, onSelect, onOpenBo
         : <button className="glass-button" aria-label="Tanca" onClick={onClose}><Icon name="close" size={18} /></button>}
     </div>
     <div ref={actions} className="cellar-actions">{cellar && selected && <>
-      <strong>{bottleName(selected)}</strong>
+      <button className="cellar-name" aria-label={`${view === 'inspect' ? 'Gira' : 'Inspecciona'} ${bottleName(selected)}`}
+        onClick={() => { if (view === 'inspect') cellar.turn(); else cellar.inspect(selected.bottle.id); }}><strong>{bottleName(selected)}</strong></button>
       <div className="actions">
-        {view !== 'inspect' && <button className="button secondary" onClick={() => cellar.inspect(selected.bottle.id)}>Inspecciona</button>}
         <button className="button primary" onClick={() => onOpenBottle(selected.bottle.id)}>Veure fitxa</button>
       </div>
     </>}</div>

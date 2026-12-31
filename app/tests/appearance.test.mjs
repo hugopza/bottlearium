@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { analyse } from '../src/appearance/analyse.ts';
+import { analyse, analyseBack } from '../src/appearance/analyse.ts';
 import { suggestCategory } from '../src/appearance/category.ts';
 import { evenLight, trim } from '../src/appearance/label.ts';
 
@@ -28,7 +28,7 @@ function print(across, down) {
   return PAPER;
 }
 
-function photograph({ label = true, oval = false, blank = false, capsule = CAPSULE, hand = false, shoulder = 'round', scale = 1, left = 0, top = 0, width = 600, height = 800 } = {}) {
+function photograph({ label = true, oval = false, blank = false, capsule = CAPSULE, hand = false, shoulder = 'round', turned = false, scale = 1, left = 0, top = 0, width = 600, height = 800 } = {}) {
   const photo = { data: new Uint8ClampedArray(width * height * 4), width, height }, mask = { data: new Float32Array(width * height), width, height };
   for (let j = 0; j < height; j++) for (let i = 0; i < width; i++) {
     const x = left + i / scale, y = top + j / scale, u = (x - BOTTLE.x) / BOTTLE.radius, half = halfWidth(y, shoulder), noise = ((i * 7919 + j * 104729) % 7) - 3;
@@ -37,7 +37,7 @@ function photograph({ label = true, oval = false, blank = false, capsule = CAPSU
       const angle = Math.asin(Math.max(-1, Math.min(1, u)));
       const down = (y - LABEL.top) / (LABEL.bottom - LABEL.top);
       const inside = label && y > LABEL.top && y < LABEL.bottom && Math.abs(angle) < LABEL.half && (!oval || (angle / LABEL.half) ** 2 + (2 * down - 1) ** 2 < 1);
-      color = y < 190 ? capsule : !inside ? GLASS : blank ? PAPER : print((angle / LABEL.half + 1) / 2, down);
+      color = y < 190 ? capsule : !inside ? GLASS : blank ? PAPER : print(...(turned ? [(1 - angle / LABEL.half) / 2, 1 - down] : [(angle / LABEL.half + 1) / 2, down]));
       mask.data[j * width + i] = 1;
     }
     if (hand && x > BOTTLE.x + 0.93 * BOTTLE.radius && x < 460 && y > 420 && y < 520) { color = SKIN; if (x < 400) mask.data[j * width + i] = 1; }
@@ -174,4 +174,35 @@ test('with its top out of the photo, the capsule is read from what is seen of th
   const { capsule, capsuleFrom } = await analyse({ whole: photo }, async () => mask);
   near([1, 3, 5].map((i) => parseInt(capsule.slice(i, i + 2), 16)), CAPSULE);
   assert.equal(capsuleFrom, undefined);
+});
+
+test('the label behind keeps its size and is level with the one in front', async () => {
+  const whole = photograph(), back = photograph({ scale: 3, left: 190, top: 315, width: 660, height: 810, turned: true });
+  const seen = await analyse({ whole: whole.photo }, async () => whole.mask), known = { ...seen, label: { ...seen.label } };
+  const { label, image } = await analyseBack(back.photo, async () => back.mask, known);
+  near(at(image, 0.73, 0.38), [170, 60, 40]);
+  near(at(image, 0.27, 0.38), PAPER);
+  share(label.width, Math.sin(LABEL.half), 0.06);
+  share((label.top + label.bottom) / 2, (seen.label.top + seen.label.bottom) / 2, 0.02);
+  share(label.top - label.bottom, seen.label.top - seen.label.bottom, 0.05);
+  const alone = await analyseBack(back.photo, async () => back.mask);
+  assert.ok(alone.image && alone.label.bottom > 0 && alone.label.top < 0.7);
+});
+
+test('no label behind is made up', async () => {
+  const views = { scale: 3, left: 190, top: 315, width: 660, height: 810 }, whole = photograph(), seen = await analyse({ whole: whole.photo }, async () => whole.mask);
+  for (const other of [{ label: false }, { blank: true }, {}]) {
+    const { photo, mask } = photograph({ ...views, ...other });
+    assert.equal((await analyseBack(photo, async () => mask, seen)).label, undefined, JSON.stringify(other)); // The last one is the front again.
+  }
+  const { photo, mask } = photograph({ ...views, turned: true });
+  assert.equal((await analyseBack(photo, async () => ({ ...mask, data: new Float32Array(mask.data.length) }), seen)).label, undefined);
+});
+
+test('a box printed inside the label behind is not the label', async () => {
+  const { photo, mask } = photograph({ scale: 3, left: 190, top: 315, width: 660, height: 810, turned: true });
+  const { data, width } = photo;
+  // Lines of small print right above it.
+  for (let y = 10; y < 55; y++) for (let x = 0; x < width; x++) if (mask.data[y * width + x] && y % 12 < 8 && x % 14 < 6) data.set(PAPER, (y * width + x) * 4);
+  assert.equal((await analyseBack(photo, async () => mask)).label, undefined);
 });

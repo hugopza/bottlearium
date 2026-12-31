@@ -86,19 +86,20 @@ export function labelMaterial(map, cols, studio, cutout = false) {
 }
 
 // list: [{ l: look, m: Matrix4 }] -> one draw per shape and part. Owns its geometries, not the materials.
-export function buildBottles(list, mats, label, segs) {
+// back: material of the labels behind; without it they are left out, as on the shelves, where nobody sees them.
+export function buildBottles(list, mats, label, segs, back) {
   const group = new THREE.Group(), kinds = new Map()
   list.forEach((b, cell) => { const k = b.l.f.side || b.l.image || b.l.f.capFrom !== b.l.f.usual ? cell : `${b.l.shape}:${b.l.clear}:${b.l.stopper}`; kinds.has(k) || kinds.set(k, []); kinds.get(k).push({ ...b, cell }) })
   const inst = (own, size, fn) => new THREE.InstancedBufferAttribute(new Float32Array(own.flatMap(fn)), size)
   for (const own of kinds.values()) {
-    const { clear, stopper, f } = own[0].l, P = parts(own[0].l, segs), color = new THREE.Color()
+    const { clear, stopper, f } = own[0].l, P = parts(own[0].l, segs, !!back), color = new THREE.Color()
     for (const part in P) {
-      const g = P[part], im = new THREE.InstancedMesh(g, part === 'label' ? label : part === 'glass' ? (clear ? mats.clear : mats.dark) : mats[part], own.length)
+      const g = P[part], im = new THREE.InstancedMesh(g, part === 'label' ? label : part === 'back' ? back : part === 'glass' ? (clear ? mats.clear : mats.dark) : mats[part], own.length)
       own.forEach((b, i) => {
         im.setMatrixAt(i, b.m)
         if (part === 'cap') im.setColorAt(i, color.set(b.l.cap)); else if (part === 'glass' && !clear) im.setColorAt(i, color.setRGB(...b.l.glass))
       })
-      if (part === 'label') g.setAttribute('cell', inst(own, 1, b => [b.cell]))
+      if (part === 'label' || part === 'back') g.setAttribute('cell', inst(own, 1, b => [b.cell]))
       else {
         g.setAttribute('soak', inst(own, 4, b => part === 'glass' && clear ? [0, 0, 0, f.square > 2 ? f.r : 0] : [...b.l.soak.map(v => v * (b.l.rich ?? 1)), f.square > 2 ? f.r - .001 : 0]))
         g.setAttribute('form', inst(own, 2, b => part === 'cap' ? [stopper ? 0 : 1 + b.l.metal * .9, f.h] : [f.level, f.h]))

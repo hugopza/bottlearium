@@ -176,7 +176,8 @@ body:has(.cellar-3d) :is(.site-header, .site-nav, .page-title) { display: none; 
   padding: 10px 10px 10px 16px; display: flex; align-items: center; gap: 10px;
   background: #fffdf8d9; -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
 }
-.cellar-actions strong { flex: 1; min-width: 0; font-size: .92rem; line-height: 1.25; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.cellar-name { flex: 1; min-width: 0; min-height: 44px; padding: 0; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.cellar-actions strong { font-size: .92rem; line-height: 1.25; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .cellar-actions .actions { flex: none; flex-wrap: nowrap; gap: 6px; }
 
 .scan-panel { margin-bottom: 20px; }

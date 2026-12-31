@@ -398,6 +398,22 @@ export function isPrinted({ data, width, height }: Pixels) {
   return printed > count * 0.015;
 }
 
+/** Whether there are lines of text or bars: many strokes in a row, while reflections on glass are few and long. */
+export function isWritten({ data, width, height }: Pixels) {
+  const step = Math.max(2, Math.round(width / 100)), light = (x: number, y: number) => { const p = (y * width + x) * 4; return luma(data[p], data[p + 1], data[p + 2]); };
+  let rows = 0, written = 0;
+  for (let y = 2; y < height - 2; y += 2) {
+    let strokes = 0, last = 0;
+    for (let x = Math.round(width * 0.1); x < width * 0.9 - step; x++) {
+      const change = light(x + step, y) - light(x, y);
+      if (Math.abs(change) > 18 && Math.sign(change) !== last) { strokes++; last = Math.sign(change); }
+    }
+    rows++;
+    if (strokes > 7) written++;
+  }
+  return written > rows * 0.14;
+}
+
 /** Whether light paper reaches both sides: a dark corner is background or a finger. */
 export function wholeSides(label: Pixels) {
   const { data, width, height } = label, light = luma(...commonColour(label));

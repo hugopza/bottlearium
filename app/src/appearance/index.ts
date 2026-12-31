@@ -1,11 +1,11 @@
 // readAppearance(photos) reads on the device what the drawn bottle copies from the real one, in a throw-away worker.
-import type { Appearance } from '../model.ts';
-import type { Answer } from './worker.ts';
+import type { Appearance, LabelPicture } from '../model.ts';
+import type { Answer, Question } from './worker.ts';
 
 export { suggestCategory } from './category.ts';
 
 export type BottlePhotos = {
-  /** Close photo of the front label: its pixels. The back label is only for the label reader. */
+  /** Close photo of the front label: its pixels. The back label has its own reading. */
   front?: Blob;
   /** The whole bottle: shape, colours, capsule, and where the label sits. */
   whole?: Blob;
@@ -21,13 +21,22 @@ let waiting: Promise<unknown> = Promise.resolve(); // one bottle, and one worker
  * Whatever the photos show reliably, which may be nothing: `{}`. Rejects when `signal` aborts, with a `DownloadError`,
  * or when the photos cannot be read. Not to be used while the label reader works: a phone may not have the memory for both.
  */
-export function readAppearance(photos: BottlePhotos, signal?: AbortSignal): Promise<Appearance> {
-  const turn = waiting.then(() => read(photos, signal));
+export function readAppearance({ front, whole }: BottlePhotos, signal?: AbortSignal): Promise<Appearance> {
+  return ask({ front, whole }, signal);
+}
+
+/** The label behind, from its close photo; nothing when it does not come out clean. `known` is what the other photos showed. */
+export async function readBackLabel(back: Blob, { profile, label }: Appearance = {}, signal?: AbortSignal): Promise<LabelPicture | undefined> {
+  return (await ask({ back, known: { profile, label } }, signal)).label;
+}
+
+function ask(question: Question, signal?: AbortSignal) {
+  const turn = waiting.then(() => read(question, signal));
   waiting = turn.catch(() => {});
   return turn;
 }
 
-function read({ front, whole }: BottlePhotos, signal?: AbortSignal): Promise<Appearance> {
+function read(question: Question, signal?: AbortSignal): Promise<Appearance> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason);
     const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
@@ -51,6 +60,6 @@ function read({ front, whole }: BottlePhotos, signal?: AbortSignal): Promise<App
         resolve({ ...rest, ...(label && labelBlob && { label: { ...label, id: crypto.randomUUID(), blob: labelBlob } }) });
       });
     };
-    worker.postMessage({ front, whole, model: new URL('/models/bottle.onnx', location.href).href });
+    worker.postMessage({ ...question, model: new URL('/models/bottle.onnx', location.href).href });
   });
 }

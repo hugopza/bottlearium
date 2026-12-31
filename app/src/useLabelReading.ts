@@ -23,18 +23,24 @@ const warnings: Record<NonNullable<Quality['reason']>, string> = {
 
 // Reads the labels in the background, first the front and then the back, and fills the fields of `form` that are empty
 // and that the user has not edited.
-export function useLabelReading({ form, photos, active, bottles, look, onFill }: {
+export type LabelDraft = {
+  touched: Set<string>; filled: Map<string, string>;
+  /** By photo, so taking one again does not read the other. null: it could not be read. */
+  readings: Map<string, Reading | null>;
+};
+
+export function useLabelReading({ form, photos, active, bottles, look, draft, onFill }: {
   form: RefObject<HTMLFormElement | null>; photos: ScanPhotos; active: boolean; bottles: BottleView[];
-  /** How the bottle looks, once it is known: it helps to tell the category. */ look?: Appearance; onFill: () => void;
+  /** How the bottle looks, once it is known: it helps to tell the category. */ look?: Appearance;
+  /** What was read and edited before leaving the form. */ draft: Partial<LabelDraft>; onFill: () => void;
 }) {
   const [message, setMessage] = useState('');
   const [review, setReview] = useState<ReadonlySet<string>>(new Set<string>());
   const [similar, setSimilar] = useState<string[]>([]);
   const [texts, setTexts] = useState<string[]>([]);
-  const touched = useRef(new Set<string>());
-  const filled = useRef(new Map<string, string>());
-  /** By photo, so taking one again does not read the other. null: it could not be read. */
-  const readings = useRef(new Map<string, Reading | null>());
+  const touched = useRef(draft.touched ??= new Set<string>());
+  const filled = useRef(draft.filled ??= new Map<string, string>());
+  const readings = useRef(draft.readings ??= new Map<string, Reading | null>());
   const controller = useRef<AbortController>(undefined);
 
   const readingOf = (side: typeof sides[number]) => readings.current.get(photos[side]?.id ?? '');

@@ -39,10 +39,12 @@ export function look(b) {
   const from = real.capsuleFrom * f.h
   f.usual = l.stopper ? f.h - .034 : f.neckAt + (f.h - f.neckAt) * .12; f.capFrom = from > f.shoulder && from < f.h * .97 ? from : f.usual
   f.level = l.stopper ? f.neckAt + .006 : l.clear || f.side ? f.capFrom + .004 : f.neckAt + .002
-  const p = real.label
-  if (p?.blob && p.top - p.bottom > .03 && p.bottom >= 0 && p.top <= 1 && p.width > .1) {
-    f.label = [p.bottom * f.h, Math.min(p.top * f.h, f.shoulder + .3 * (f.neckAt - f.shoulder))]; l.image = p.blob; if (Array.isArray(p.outline) && p.outline.length) l.outline = p.outline
-    f.span = f.square > 2 ? 1.5 * Math.min(1, p.width) : 2 * Math.asin(Math.min(.985, p.width))
-  } else if (f.side) { const [a, z] = SHAPES[shape].label, tall = Math.min(z, f.shoulder - .008); f.label = [Math.min(a, tall - .05), tall] }
+  // Each label covers less than half of the bottle, so the two never meet.
+  const put = p => p?.blob && p.top - p.bottom > .03 && p.bottom >= 0 && p.top <= 1 && p.width > .1 ? {
+    label: [p.bottom * f.h, Math.min(p.top * f.h, f.shoulder + .3 * (f.neckAt - f.shoulder))], image: p.blob, outline: Array.isArray(p.outline) && p.outline.length ? p.outline : undefined,
+    span: f.square > 2 ? 1.5 * Math.min(1, p.width) : 2 * Math.asin(Math.min(.985, p.width)) } : undefined
+  const front = put(real.label), back = b.example ? undefined : put(real.backLabel); if (back) l.back = back
+  if (front) { f.label = front.label; f.span = front.span; l.image = front.image; if (front.outline) l.outline = front.outline }
+  else if (f.side) { const [a, z] = SHAPES[shape].label, tall = Math.min(z, f.shoulder - .008); f.label = [Math.min(a, tall - .05), tall] }
   return l
 }

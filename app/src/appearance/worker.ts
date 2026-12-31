@@ -1,8 +1,9 @@
 // A small U2-Net finds the bottle; everything else is measured on the pixels.
 import * as ort from 'onnxruntime-web/wasm';
 import wasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url';
-import { analyse } from './analyse.ts';
+import { analyse, analyseBack } from './analyse.ts';
 import type { Analysis } from './analyse.ts';
+import type { Appearance } from '../model.ts';
 import { clamp } from './image.ts';
 import type { Pixels } from './image.ts';
 import type { Mask } from './silhouette.ts';
@@ -68,13 +69,21 @@ function encode({ data, width, height }: Pixels) {
 
 const answer = (message: Answer) => postMessage(message);
 
-onmessage = async ({ data }: MessageEvent<{ front?: Blob; whole?: Blob; model: string }>) => {
+/** Either the photos of the front, or that of the back with what is known from the front. */
+export type Question = { front?: Blob; whole?: Blob } | { back: Blob; known: Pick<Appearance, 'profile' | 'label'> };
+
+onmessage = async ({ data }: MessageEvent<Question & { model: string }>) => {
   let files;
   try { files = await Promise.all([download(new URL(wasmUrl, location.href).href), download(data.model)]); }
   catch { return answer({ failed: 'download' }); }
   answer('ready');
   try {
     const findBottle = await openModel(...files);
+    if ('back' in data) {
+      const { profile, label } = data.known, image = label && await decode(label.blob).catch(() => undefined);
+      const { image: found, ...rest } = await analyseBack(await decode(data.back), findBottle, { profile, label, image });
+      return answer({ ...rest, labelBlob: found && await encode(found) });
+    }
     const whole = data.whole && await decode(data.whole), close = data.front && await decode(data.front);
     const { image, ...rest } = await analyse({ whole, close }, findBottle);
     answer({ ...rest, labelBlob: image && await encode(image) });

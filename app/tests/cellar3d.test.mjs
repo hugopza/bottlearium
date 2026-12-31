@@ -44,3 +44,19 @@ test('no walk ever leaves the safe floor, whatever is tapped', () => {
     for (let t = 0; t <= 1; t += .02) { const p = along(path, t); assert.ok(inside(p, L), JSON.stringify([L, path, p])) }
   }
 })
+
+test('the label behind sits on the opposite side, readable, and never meets the one in front', () => {
+  const real = { blob: new Blob(['x']), bottom: .2, top: .5, width: 1 }
+  for (const shape in SHAPES) for (const width of [.4, 1]) {
+    const l = look({ name: 'a', shape, category: 'red', appearance: { label: real, backLabel: { ...real, width } } }), P = parts(l, 48, true), angles = g => Array.from({ length: g.attributes.position.count }, (_, i) => Math.atan2(g.attributes.position.getX(i), g.attributes.position.getZ(i)))
+    const front = Math.max(...angles(P.label).map(Math.abs)), back = Math.min(...angles(P.back).map(Math.abs)); assert.ok(back - front > .2, `${shape} ${back - front}`)
+    const { position: p, normal: n, uv } = P.back.attributes, left = Array.from({ length: p.count }, (_, i) => i).filter(i => uv.getX(i) === 0)
+    for (const i of left) assert.ok(p.getX(i) > 0)                     // seen from behind, the left of the picture is on the left
+    for (let i = 0; i < p.count; i++) assert.ok(p.getX(i) * n.getX(i) + p.getZ(i) * n.getZ(i) > 0)
+  }
+})
+test('no label behind unless a real one was read', () => {
+  const real = { blob: new Blob(['x']), bottom: .2, top: .5, width: .8 }
+  for (const b of [{}, { appearance: {} }, { appearance: { label: real } }, { appearance: { backLabel: { ...real, blob: undefined } } }, { appearance: { backLabel: { ...real, top: .1 } } }, { example: true, appearance: { backLabel: real } }]) { const l = look({ name: 'a', category: 'red', ...b }); assert.equal(l.back, undefined); assert.equal(parts(l, 16, true).back, undefined) }
+  const l = look({ name: 'a', category: 'red', appearance: { backLabel: real } }); assert.equal(l.image, undefined); assert.ok(parts(l, 16, true).back && !parts(l, 16).back)
+})
