@@ -135,7 +135,7 @@ function sides(strip: Strip, top: Curve, bottom: Curve, side: 1 | -1) {
 }
 
 export function findLabel(strip: Strip, { body, frame }: Silhouette, expected = false): LabelBox | undefined {
-  const range: [number, number] = [Math.max(frame.top + 0.1, body[0] - 0.15), Math.min(body[1] + 0.1, frame.base - 0.08)];
+  const range: [number, number] = [Math.max(frame.top + 0.1, body[0] - 0.15), Math.max(Math.min(body[1] + 0.1, frame.base - 0.08), frame.base - 0.3)];
   if (range[1] - range[0] < 0.8 || frame.radius < 40) return;
   const tops = levels(strip, range), bottoms = tops.map((level) => ({ ...level, inner: level.outer, outer: level.inner }));
   // What is a strong edge depends on the light of the photo.
@@ -146,19 +146,29 @@ export function findLabel(strip: Strip, { body, frame }: Silhouette, expected = 
   };
   // A faint line across the paper is part of the drawing, not its end.
   const clear = (paper: Rgb) => Math.max(9, 0.12 * strongest, (expected ? 0.15 : 0.25) * luma(...paper));
-  const boxes: LabelBox[] = [], sure = expected ? 0.75 : 0.88;
+  const boxes: (LabelBox & { across: number })[] = [], sure = expected ? 0.75 : 0.88;
   for (const top of tops) for (const bottom of bottoms) {
     const tall = bottom.v - top.v;
     if (tall < 0.8 || Math.abs(top.sag - bottom.sag) > 0.1 + 0.17 * tall || Math.abs(top.slope - bottom.slope) > 0.09) continue;
     const across = distance(top.inner, bottom.inner);
     if (across > 70 || Math.min(top.edge, bottom.edge) < clear(top.inner)) continue;
     for (const left of sides(strip, top, bottom, 1)) for (const right of sides(strip, top, bottom, -1)) {
+      // A letter by the side: the paper goes on past it.
+      if ([left, right].some(({ open, outer }) => !open && distance(outer, top.inner) < 20 && distance(outer, top.outer) > 40)) continue;
+      // The same above or below as at the sides: these edges are of something printed in the middle of the paper.
+      if ([left, right].some((side) => Math.min(distance(top.outer, side.inner), distance(bottom.outer, side.inner)) < 15)) continue;
       const open = Number(left.open) + Number(right.open);
       let score = worth(top) + worth(bottom) + (left.open ? 0.35 : worth(left)) + (right.open ? 0.35 : worth(right));
       // The margin of a label has one colour all around.
-      const margins = [top.inner, bottom.inner, left.inner, right.inner];
-      let spread = 0;
-      for (const a of margins) for (const b of margins) spread = Math.max(spread, distance(a, b));
+      const margins = [top.inner, bottom.inner, left.inner, right.inner], paper = [0, 1, 2].map((k) => quantile(margins.map((margin) => margin[k]), 0.5)) as Rgb;
+      const apart = (colours: Rgb[]) => Math.max(...colours.map((a) => Math.max(...colours.map((b) => distance(a, b)))));
+      // Where it goes on behind the bottle it may well be darker.
+      const lit = margins.map((margin, i) => {
+        if (i < 2 || !(i === 2 ? left : right).open) return margin;
+        const light = clamp((luma(...top.inner) + 10) / (luma(...margin) + 10), 1, 1.5);
+        return margin.map((value) => value * light) as Rgb;
+      });
+      const spread = Math.min(apart(margins), apart(lit) + 10);
       score -= spread / 110 + open * 0.05;
       // Paper that goes on behind the bottle keeps its tint, however dark it gets there.
       for (const side of [left, right]) if (side.open) score -= 0.6 * tint(side.inner, top.inner);
@@ -168,18 +178,36 @@ export function findLabel(strip: Strip, { body, frame }: Silhouette, expected = 
       }
       score += 0.2 * Math.min(4.5, tall) + 0.45 * (right.u - left.u);
       if (score < (expected ? 2.5 : 2.9)) continue;
-      const paper = [0, 1, 2].map((k) => quantile(margins.map((margin) => margin[k]), 0.5)) as Rgb;
-      boxes.push({ top, bottom, left, right, score, paper });
+      boxes.push({ top, bottom, left, right, score, paper, across });
     }
   }
-  for (const box of boxes.sort((a, b) => b.score - a.score).slice(0, 4)) {
+  // Paper of one colour from top to bottom goes first: else another band of the bottle may have come along.
+  const rank = ({ score, across }: { score: number; across: number }) => score - across / 200;
+  for (const box of boxes.sort((a, b) => rank(b) - rank(a)).slice(0, 4)) {
     // Settle the two long edges with the real width and finer steps.
     const reach = clamp(Math.min(-box.left.u, box.right.u) - 0.05, 0.4, 0.95);
     const [top, bottom] = [box.top, box.bottom].map((curve) => levels(strip, [curve.v - 0.03, curve.v + 0.03], reach, curve)[0]);
     if (!top || !bottom || Math.min(top.edge, bottom.edge) < clear(box.paper)) continue;
     if (!crosses(strip, top, box, sure) || !crosses(strip, bottom, box, sure)) continue;
+    // Between two colours of paper, a firm line from side to side says that they are two things.
+    if (box.across > 25 && tops.some((level) => level.v - top.v > 0.15 && bottom.v - level.v > 0.15 && level.edge > 1.2 * Math.min(top.edge, bottom.edge) && crosses(strip, level, box, sure))) return;
+    // Above and below a label there is the same glass, and no label is nearly as tall as the bottle.
+    const beyond = distance(top.outer, bottom.inner);
+    if (beyond > 100 || (beyond > 60 && tint(top.outer, bottom.inner) > 0.55) || bottom.v - top.v > 5.6) return;
+    if (goesOn(strip, box, top, -1) || goesOn(strip, box, bottom, 1)) return;
     return { ...box, top: follow(strip, top, box), bottom: follow(strip, bottom, box) };
   }
+}
+
+/** Whether the paper is still there past its end: then the edge was one of the drawing, and where the label ends is not known. */
+export function goesOn(strip: Strip, { left, right, paper }: LabelBox, curve: Curve, side: 1 | -1) {
+  const count = 31;
+  let same = 0;
+  for (let i = 0; i < count; i++) {
+    const u = left.u + 0.1 + (right.u - left.u - 0.2) * i / (count - 1), v = heightAt(curve, u) + side * 0.08;
+    if (distance([0, 1, 2].map((k) => read(strip, u, v, k)) as Rgb, paper) * 160 / (luma(...paper) + 10) < 18) same++;
+  }
+  return same > count * 0.45;
 }
 
 /** Whether the edge goes on from side to side, and not just along a drawing in the middle. */
@@ -260,7 +288,7 @@ function commonColour({ data }: Pixels): Rgb {
 }
 
 /** Cuts off what is left of the glass along the borders. Only what ends before clean paper starts: never the drawing. */
-export function trim({ data, width, height }: Pixels): Pixels {
+export function trim({ data, width, height }: Pixels, share = 0.07, allowed = 0.03, sidesOnly = false): Pixels & { left: number; top: number } {
   /** Lines to take off one border; `at` gives the pixel `depth` lines in. */
   const extra = (count: number, most: number, at: (depth: number, along: number) => number) => {
     const odd = new Uint16Array(most + 1);
@@ -273,15 +301,15 @@ export function trim({ data, width, height }: Pixels): Pixels {
       }
     }
     // Past the deepest line that is mostly something else, if there is one.
-    const from = odd.reduce((last, many, depth) => many > count * 0.6 ? depth + 1 : last, 0), clean = odd.findIndex((many, depth) => depth >= from && many <= count * 0.03);
+    const from = odd.reduce((last, many, depth) => many > count * 0.6 ? depth + 1 : last, 0), clean = odd.findIndex((many, depth) => depth >= from && many <= count * allowed);
     return clean < 0 ? 0 : clean;
   };
-  const index = (x: number, y: number) => (y * width + x) * 4, deep = Math.round(width * 0.07);
-  const top = extra(width, deep, (depth, i) => index(i, depth)), bottom = extra(width, deep, (depth, i) => index(i, height - 1 - depth));
+  const index = (x: number, y: number) => (y * width + x) * 4, deep = Math.round(width * share);
+  const top = sidesOnly ? 0 : extra(width, deep, (depth, i) => index(i, depth)), bottom = sidesOnly ? 0 : extra(width, deep, (depth, i) => index(i, height - 1 - depth));
   const left = extra(height, deep, (depth, i) => index(depth, i)), right = extra(height, deep, (depth, i) => index(width - 1 - depth, i));
   const w = width - left - right, h = height - top - bottom, out = new Uint8ClampedArray(w * h * 4);
   for (let y = 0; y < h; y++) out.set(data.subarray(index(left, y + top), index(left + w, y + top)), y * w * 4);
-  return { data: out, width: w, height: h };
+  return { data: out, width: w, height: h, left, top };
 }
 
 /** Evens out the light that falls across the paper, and its tint near the sides, without touching the drawing. */
@@ -344,6 +372,30 @@ function evenSides({ data, width, height }: Pixels, paper: Rgb) {
       for (let y = 0; y < height; y++) for (let k = 0; k < 3; k++) data[at(column(d), y) + k] *= gain[k];
     }
   }
+}
+
+/** Whether letters or drawings run into the top or the bottom: then the label was cut short. */
+export function cutsDrawing({ data, width, height }: Pixels) {
+  // Many strokes, and not one line or one spot; a fringe of glass does not reach as far in as letters do.
+  const strokes = (y: number) => {
+    const row = Array.from({ length: Math.round(width * 0.8) }, (_, i) => (y * width + Math.round(width * 0.1) + i) * 4);
+    // Against the paper around it: light falls unevenly across a label.
+    const reach = Math.round(width * 0.08), light = row.map((p) => luma(data[p], data[p + 1], data[p + 2]));
+    const other = light.map((value, i) => Math.abs(value - quantile(light.slice(Math.max(0, i - reach), i + reach + 1), 0.5)) > 36);
+    return other.filter(Boolean).length > row.length * 0.12 && other.filter((one, i) => one && !other[i - 1]).length > 4;
+  };
+  return [(part: number) => part, (part: number) => 1 - part].some((from) => [0.012, 0.025].every((part) => strokes(Math.min(height - 1, Math.round(height * from(part))))));
+}
+
+/** A label has something printed on it: a plain patch is a reflection. */
+export function isPrinted({ data, width, height }: Pixels) {
+  const step = Math.max(2, Math.round(width / 120)), light = (x: number, y: number) => { const p = (y * width + x) * 4; return luma(data[p], data[p + 1], data[p + 2]); };
+  let count = 0, printed = 0;
+  for (let y = Math.round(height * 0.1); y < height * 0.9; y += 2) for (let x = Math.round(width * 0.1); x < width * 0.9 - step; x += 2) {
+    count++;
+    if (Math.abs(light(x, y) - light(x + step, y)) > 18) printed++;
+  }
+  return printed > count * 0.015;
 }
 
 /** Whether light paper reaches both sides: a dark corner is background or a finger. */

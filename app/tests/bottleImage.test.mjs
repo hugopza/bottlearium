@@ -49,7 +49,7 @@ test('impossible readings are ignored, part by part', () => {
   const plain = look(bottle())
   for (const bad of [[], [[0, .1], [1, .1]], [[0, NaN], [1, 2]], profile.map(([y]) => [y, .4]), profile.map(([y]) => [y, .1])]) assert.equal(look(bottle({ profile: bad })).f.r, plain.f.r)
   const l = look(bottle({ glass: 'green', capsule: '#12', capsuleFrom: NaN, label: { ...label, top: .1 } }))
-  assert.deepEqual([l.glass, l.cap, l.f.capFrom, l.f.label, l.image], [plain.glass, plain.cap, plain.f.capFrom, plain.f.label, undefined])
+  assert.deepEqual([l.glass, l.cap, l.f.capFrom, l.f.label, l.image], [plain.glass, '#26262a', plain.f.capFrom, plain.f.label, undefined])
   const one = look(bottle({ capsule: '#c0a050' })); assert.equal(one.cap, '#c0a050'); assert.deepEqual(one.glass, plain.glass)
 })
 
@@ -68,7 +68,7 @@ test('the label keeps its place and never climbs over the shoulder', () => {
 test('the picture is drawn again only when its content changes', () => {
   const base = { profile, label, glass: '#101010', capsule: '#c0a050', capsuleFrom: .8 }, key = keyOf(bottle(base))
   assert.equal(keyOf(bottle(structuredClone(base))), key)
-  for (const change of [{ glass: '#101011' }, { capsule: '#c0a051' }, { capsuleFrom: .81 }, { profile: profile.slice(1) }, { label: { ...label, id: 'l2' } }, { label: { ...label, width: .8 } }, { label: undefined }]) assert.notEqual(keyOf(bottle({ ...base, ...change })), key)
+  for (const change of [{ glass: '#101011' }, { capsule: '#c0a051' }, { capsuleFrom: .81 }, { profile: profile.slice(1) }, { label: { ...label, id: 'l2' } }, { label: { ...label, width: .8 } }, { label: { ...label, outline: [[[0, 0], [1, 0], [.5, 1]]] } }, { label: undefined }]) assert.notEqual(keyOf(bottle({ ...base, ...change })), key)
 })
 
 test('solid geometry in both drawings', () => {

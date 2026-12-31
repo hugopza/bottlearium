@@ -74,7 +74,7 @@ export function bottleMaterials(studio, cutout = false) {
   }
 }
 export function labelMaterial(map, cols, studio, cutout = false) {
-  const m = new THREE.MeshStandardMaterial({ map, roughness: .85, envMapIntensity: studio ? 1.15 : .8 })
+  const m = new THREE.MeshStandardMaterial({ map, roughness: .85, envMapIntensity: studio ? 1.15 : .8, alphaTest: .5 })   // labels cut to a shape
   m.onBeforeCompile = s => {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float cell; uniform float cols;')
       .replace('#include <uv_vertex>', '#include <uv_vertex>\nfloat row = floor( ( cell + .5 ) / cols ); vMapUv = ( vec2( cell - row * cols, cols - 1. - row ) + mix( vec2( .004 ), vec2( .996 ), uv ) ) / cols;')

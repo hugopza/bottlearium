@@ -25,6 +25,7 @@ export function drawLabel(c, b, x, y, S, image, T = S) {
   const l = look(b), f = l.f, w = f.square > 2 ? 72 : f.span * f.r * 1000, h = (f.label[1] - f.label[0]) * 1000
   c.save(); c.translate(x, y); c.scale(S / w, T / h); c.beginPath(); c.rect(0, 0, w, h); c.clip()
   if (image) {
+    if (l.outline) { c.beginPath(); for (const line of l.outline) { line.forEach(([u, v], i) => c[i ? 'lineTo' : 'moveTo'](u * w, v * h)); c.closePath() } c.clip() }   // outside its shape there is only glass
     c.drawImage(image, 0, 0, w, h); c.restore(); return
   }
   c.fillStyle = l.paper; c.fillRect(0, 0, w, h)

@@ -44,7 +44,6 @@ export function readColours(strip: Strip, { frame, widths, step, body, seen: { t
   const glass = seen.sort((a, b) => luma(...b) - luma(...a))[0];
   if (glass) result.glass = shade(glass);
 
-  if (!top) return result;
   const tall = frame.base - frame.top, first = frame.top + tall * 0.06, last = Math.min(frame.top + tall * 0.42, body[0] - 0.1);
   let best = { edge: 0, v: 0 };
   const wide = (v: number) => widths[clamp(Math.round((v - frame.top) / step), 0, widths.length - 1)];
@@ -62,9 +61,9 @@ export function readColours(strip: Strip, { frame, widths, step, body, seen: { t
     const edge = quantile(gaps, 0.25);
     if (edge > best.edge) best = { edge, v };
   }
-  if (best.edge < 14) return result;
+  if (best.edge < (top ? 14 : 30) || (!top && wide(best.v) > 0.7)) return result;
   const half = quantile(widths.slice(3, Math.max(4, Math.round((best.v - frame.top) / step) - 3)), 0.3) * 0.7;
-  const capsule = typical(strip, { from: frame.top + 0.15, to: best.v - 0.1, half });
+  const capsule = typical(strip, { from: frame.top + (top ? 0.15 : 0.05), to: best.v - (top ? 0.1 : 0.05), half });
   if (capsule) {
     result.capsule = shade(capsule);
     result.capsuleFrom = best.v;

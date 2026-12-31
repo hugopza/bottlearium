@@ -48,7 +48,7 @@ vec3 light( vec3 o, vec3 d, float blur ) {
 vec3 matt( vec3 p, vec3 n ) { return vec3( .50 + .10 * n.y ) + vec3( 1., .985, .965 ) * ( .66 * max( 0., dot( n, normalize( KEY - p + vec3( .25, 0., .25 ) ) ) ) + .14 * max( 0., dot( n, normalize( RIM - p ) ) ) ); }
 float fresnel( float c, float ratio ) { float k = 1. - ratio * ratio * ( 1. - c * c ); if ( k < 0. ) return 1.; k = sqrt( k ); float a = ( ratio * c - k ) / ( ratio * c + k ), b = ( c - ratio * k ) / ( c + ratio * k ); return .5 * ( a * a + b * b ); }
 
-vec4 sheet( vec3 p ) { if ( p.y < label.x || p.y > label.y ) return vec4( 0. ); float a = square > 2. ? p.x / label.z : atan( p.x, p.z ) / label.z; if ( abs( a ) > 1. || p.z < 0. ) return vec4( 0. ); vec2 at = vec2( a * .5 + .5, ( p.y - label.x ) / ( label.y - label.x ) ); vec4 c = texture( paper, at, -.7 );
+vec4 sheet( vec3 p ) { if ( p.y < label.x || p.y > label.y ) return vec4( 0. ); float a = square > 2. ? p.x / label.z : atan( p.x, p.z ) / label.z; if ( abs( a ) > 1. || p.z < 0. ) return vec4( 0. ); vec2 at = vec2( a * .5 + .5, ( p.y - label.x ) / ( label.y - label.x ) ); if ( textureLod( paper, at, 0. ).a < .5 ) return vec4( 0. ); vec4 c = texture( paper, at, -.7 );
   c.rgb = max( c.rgb + .7 * dot( c.rgb - texture( paper, at, 1.6 ).rgb, vec3( .2126, .7152, .0722 ) ), 0. ); return c; }                    // small print stays crisp when the bottle is small; same hues
 
 vec3 capsule( vec3 p, vec3 d, vec3 n, float q ) {

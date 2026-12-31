@@ -26,7 +26,7 @@ const isColor = v => /^#[0-9a-f]{6}$/i.test(v ?? '')
 export function look(b) {
   const k = Object.hasOwn(KIND, b.category) ? KIND[b.category] : KIND.other, h = hash(b.name + 713947), pick = (a, n) => a[(h >>> n) % a.length]
   const shape = Object.hasOwn(SHAPES, b.shape) ? b.shape : k.shape, [paper, ink] = pick(PAPER, 3), real = b.appearance ?? {}, base = fitted(SHAPES[shape], real.profile)
-  const l = { ...k, shape, cap: pick(k.caps, 7), art: pick(ARTS, 12), paper: b.example ? paper : '#efeae0', ink: b.example ? ink : '#2b2a26', stopper: k.clear && !base.side, metal: .35 }, f = l.f = { ...base }
+  const l = { ...k, shape, cap: b.appearance ? '#26262a' : pick(k.caps, 7), art: pick(ARTS, 12), paper: b.example ? paper : '#efeae0', ink: b.example ? ink : '#2b2a26', stopper: k.clear && !base.side, metal: .35 }, f = l.f = { ...base }
   if (isColor(real.glass)) {
     const c = linear(real.glass).map(v => Math.min(.97, Math.max(.0015, v))), [r, g, u] = c, most = Math.max(...c), light = .2126 * r + .7152 * g + .0722 * u
     // Amber, pink or colourless: clear glass around the drink. Anything else is coloured glass.
@@ -41,7 +41,7 @@ export function look(b) {
   f.level = l.stopper ? f.neckAt + .006 : l.clear || f.side ? f.capFrom + .004 : f.neckAt + .002
   const p = real.label
   if (p?.blob && p.top - p.bottom > .03 && p.bottom >= 0 && p.top <= 1 && p.width > .1) {
-    f.label = [p.bottom * f.h, Math.min(p.top * f.h, f.shoulder + .3 * (f.neckAt - f.shoulder))]; l.image = p.blob
+    f.label = [p.bottom * f.h, Math.min(p.top * f.h, f.shoulder + .3 * (f.neckAt - f.shoulder))]; l.image = p.blob; if (Array.isArray(p.outline) && p.outline.length) l.outline = p.outline
     f.span = f.square > 2 ? 1.5 * Math.min(1, p.width) : 2 * Math.asin(Math.min(.985, p.width))
   } else if (f.side) { const [a, z] = SHAPES[shape].label, tall = Math.min(z, f.shoulder - .008); f.label = [Math.min(a, tall - .05), tall] }
   return l

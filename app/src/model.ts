@@ -7,7 +7,7 @@ export type Photo = { id: string; blob: Blob };
 /** What the drawn bottle copies from the real one. Read from the photo; every part is optional, and only reliable parts are kept. */
 export type Appearance = {
   /** The real label, flattened and seen from the front, and where it sits: fractions of the bottle's height (from the base) and of its body width. */
-  label?: Photo & { bottom: number; top: number; width: number };
+  label?: Photo & { bottom: number; top: number; width: number; /** Closed outlines of a label that is not a rectangle, as fractions of the picture from its top left corner. Outside them there is glass. */ outline?: [number, number][][] };
   /** Outline from the base to the top: [height, radius], both as fractions of the bottle's height. */
   profile?: [number, number][];
   /** Colours as #rrggbb, without the light of the room. */

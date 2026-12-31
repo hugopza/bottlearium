@@ -28,15 +28,16 @@ function print(across, down) {
   return PAPER;
 }
 
-function photograph({ label = true, hand = false, shoulder = 'round', scale = 1, left = 0, top = 0, width = 600, height = 800 } = {}) {
+function photograph({ label = true, oval = false, blank = false, capsule = CAPSULE, hand = false, shoulder = 'round', scale = 1, left = 0, top = 0, width = 600, height = 800 } = {}) {
   const photo = { data: new Uint8ClampedArray(width * height * 4), width, height }, mask = { data: new Float32Array(width * height), width, height };
   for (let j = 0; j < height; j++) for (let i = 0; i < width; i++) {
     const x = left + i / scale, y = top + j / scale, u = (x - BOTTLE.x) / BOTTLE.radius, half = halfWidth(y, shoulder), noise = ((i * 7919 + j * 104729) % 7) - 3;
     let color = WALL;
     if (Math.abs(x - BOTTLE.x) < half) {
       const angle = Math.asin(Math.max(-1, Math.min(1, u)));
-      const inside = label && y > LABEL.top && y < LABEL.bottom && Math.abs(angle) < LABEL.half;
-      color = y < 190 ? CAPSULE : inside ? print((angle / LABEL.half + 1) / 2, (y - LABEL.top) / (LABEL.bottom - LABEL.top)) : GLASS;
+      const down = (y - LABEL.top) / (LABEL.bottom - LABEL.top);
+      const inside = label && y > LABEL.top && y < LABEL.bottom && Math.abs(angle) < LABEL.half && (!oval || (angle / LABEL.half) ** 2 + (2 * down - 1) ** 2 < 1);
+      color = y < 190 ? capsule : !inside ? GLASS : blank ? PAPER : print((angle / LABEL.half + 1) / 2, down);
       mask.data[j * width + i] = 1;
     }
     if (hand && x > BOTTLE.x + 0.93 * BOTTLE.radius && x < 460 && y > 420 && y < 520) { color = SKIN; if (x < 400) mask.data[j * width + i] = 1; }
@@ -145,4 +146,32 @@ test('proposes a category only with reasons', () => {
   assert.equal(suggest(['Vino', 'Some name'], { glass: '#0a0a08', profile: [[0, 0.14], [1, 0.05]] }), undefined);
   assert.equal(suggest(['Vino', 'Some name'], { glass: '#7a6200', profile }).value, 'white');
   assert.equal(suggest(['Verdejo'], undefined, { category: { value: 'other', confidence: 1, review: false } }), undefined);
+});
+
+test('an oval label keeps its shape, with no glass in its corners', async () => {
+  const { photo, mask } = photograph({ oval: true });
+  const { label, image } = await analyse({ whole: photo }, async () => mask);
+  assert.ok(label?.outline?.length && image, 'No outline');
+  const [outline] = label.outline, xs = outline.map(([x]) => x), ys = outline.map(([, y]) => y);
+  for (const side of [xs, ys]) { share(Math.min(...side), 0, 0.05); share(Math.max(...side), 1, 0.05); }
+  assert.ok(outline.every(([x, y]) => Math.abs(Math.hypot(2 * x - 1, 2 * y - 1) - 1) < 0.12), 'Not an oval');
+  // Who ignores the outline sees paper there.
+  for (const [x, y] of [[0.03, 0.03], [0.97, 0.03], [0.03, 0.97]]) near(at(image, x, y), PAPER);
+});
+
+test('a four-sided label has no outline', async () => {
+  const { photo, mask } = photograph();
+  assert.equal((await analyse({ whole: photo }, async () => mask)).label.outline, undefined);
+});
+
+test('a plain patch with a shape is a reflection, not a label', async () => {
+  const { photo, mask } = photograph({ oval: true, blank: true });
+  assert.equal((await analyse({ whole: photo }, async () => mask)).label, undefined);
+});
+
+test('with its top out of the photo, the capsule is read from what is seen of the neck', async () => {
+  const { photo, mask } = photograph({ top: 100, height: 700 });
+  const { capsule, capsuleFrom } = await analyse({ whole: photo }, async () => mask);
+  near([1, 3, 5].map((i) => parseInt(capsule.slice(i, i + 2), 16)), CAPSULE);
+  assert.equal(capsuleFrom, undefined);
 });

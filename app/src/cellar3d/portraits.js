@@ -28,7 +28,7 @@ export function outline(bottle) {
     label: { x: mm(-f.r * .94), y: mm(-f.label[1]), width: mm(f.r * 1.88), height: mm(f.label[1] - f.label[0]), fill: l.paper },
   }
 }
-export function keyOf(bottle) { const { label, ...rest } = bottle.appearance ?? {}, p = label && [label.id, label.blob?.size, label.bottom, label.top, label.width]; return JSON.stringify([VERSION, bottle.name, bottle.vintage ?? '', bottle.origin ?? '', bottle.category ?? '', bottle.shape ?? '', bottle.example ? 1 : 0, p, rest.profile, rest.glass, rest.capsule, rest.capsuleFrom]) }
+export function keyOf(bottle) { const { label, ...rest } = bottle.appearance ?? {}, p = label && [label.id, label.blob?.size, label.bottom, label.top, label.width, label.outline]; return JSON.stringify([VERSION, bottle.name, bottle.vintage ?? '', bottle.origin ?? '', bottle.category ?? '', bottle.shape ?? '', bottle.example ? 1 : 0, p, rest.profile, rest.glass, rest.capsule, rest.capsuleFrom]) }
 
 // ---- on the device: own database, oldest use goes first
 let database
