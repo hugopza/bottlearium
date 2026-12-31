@@ -63,3 +63,10 @@ Loaded only when somebody opens a map. Until then the app does not contact any o
 | OpenMapTiles | Schema of the tiles | Attribution required, shown on the map | https://openmaptiles.org |
 | OpenStreetMap | Data of the map and of the search | [ODbL](https://www.openstreetmap.org/copyright), attribution shown on the map | https://www.openstreetmap.org |
 | Photon, public server of komoot | Search of places and names of points | Only occasional searches; a larger app needs its own server | https://github.com/komoot/photon |
+
+# Third-party components of the interface and of the accounts
+
+| Component | Use | Licence | Source |
+| --- | --- | --- | --- |
+| react and react-dom 19.3.1 (Meta) | The interface | MIT | https://github.com/facebook/react |
+| @supabase/supabase-js 2.121.0 | Signing in and syncing; loaded only when a server is configured | MIT | https://github.com/supabase/supabase-js |
