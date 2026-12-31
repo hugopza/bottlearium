@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { BottleImage } from './BottleImage.tsx';
 import { bottleName } from './model.ts';
@@ -38,22 +38,22 @@ export function Icon({ name, size = 22 }: { name: keyof typeof icons; size?: num
 }
 
 export function PhotoImage({ photo, alt, className }: { photo: Photo; alt: string; className?: string }) {
-  const [url, setUrl] = useState('');
+  const [source, setSource] = useState<{ blob: Blob; url: string }>();
   useEffect(() => {
     const objectUrl = URL.createObjectURL(photo.blob);
-    setUrl(objectUrl);
+    setSource({ blob: photo.blob, url: objectUrl });
     return () => URL.revokeObjectURL(objectUrl);
   }, [photo.blob]);
-  return url ? <img className={className} src={url} alt={alt} /> : null;
+  return source?.blob === photo.blob ? <img className={className} src={source.url} alt={alt} /> : null;
 }
 
-export function BottleArt({ view }: { view: BottleView }) {
+export const BottleArt = memo(function BottleArt({ view }: { view: BottleView }) {
   return <BottleImage view={view} />;
-}
+});
 
 export function BackLink({ href, className = 'back-link', children }: { href: string; className?: string; children?: ReactNode }) {
   return <a className={className} href={href} aria-label="Torna" onClick={(event) => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.defaultPrevented) return;
     event.preventDefault();
     goBack(href);
   }}><Icon name="back" />{children}</a>;
@@ -85,18 +85,25 @@ export function FilePicker({ onFiles, camera, multiple, disabled, children }: {
 }
 
 export function usePhotoUpload(apply: (photos: Photo[]) => void) {
+  const uploading = useRef(false);
   const [preparing, setPreparing] = useState(false);
   const [photoError, setPhotoError] = useState('');
   async function upload(files: File[]) {
+    if (uploading.current) return;
+    uploading.current = true;
     setPreparing(true);
     setPhotoError('');
     const photos: Photo[] = [];
-    for (const file of files) {
-      try { photos.push(await cleanPhoto(file)); }
-      catch { setPhotoError('Alguna foto no s’ha pogut obrir. Prova un altre fitxer.'); }
+    try {
+      for (const file of files) {
+        try { photos.push(await cleanPhoto(file)); }
+        catch { setPhotoError('Alguna foto no s’ha pogut obrir. Prova un altre fitxer.'); }
+      }
+      if (photos.length) apply(photos);
+    } finally {
+      uploading.current = false;
+      setPreparing(false);
     }
-    if (photos.length) apply(photos);
-    setPreparing(false);
   }
   return { preparing, photoError, upload };
 }
@@ -105,15 +112,17 @@ export function ConfirmDialog({ label, question, onConfirm, onClose }: {
   label: string; question: string; onConfirm: () => void; onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const description = useId();
   useEffect(() => { dialog.current?.showModal(); }, []);
   function confirm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    dialog.current?.close();
+    if (!dialog.current?.open) return;
+    dialog.current.close();
     onConfirm();
   }
-  return <dialog ref={dialog} aria-label={label} onClose={onClose}>
+  return <dialog className="confirm-dialog" ref={dialog} aria-label={label} aria-describedby={description} onClose={onClose}>
     <form onSubmit={confirm}>
-      <p>{question}</p>
+      <p id={description}>{question}</p>
       <div className="actions">
         <button type="button" autoFocus className="button secondary" onClick={() => dialog.current?.close()}>Cancel·la</button>
         <button className="button danger" type="submit">{label}</button>
@@ -125,7 +134,10 @@ export function ConfirmDialog({ label, question, onConfirm, onClose }: {
 export function ConfirmAction({ label, question, onConfirm }: { label: string; question: string; onConfirm: () => void }) {
   const [open, setOpen] = useState(false);
   return <>
-    <button className="button danger" type="button" onClick={() => setOpen(true)}>{label}</button>
+    <button className="button danger" type="button" aria-haspopup="dialog" onClick={(event) => {
+      event.currentTarget.focus({ preventScroll: true });
+      setOpen(true);
+    }}>{label}</button>
     {open && <ConfirmDialog label={label} question={question} onConfirm={onConfirm} onClose={() => setOpen(false)} />}
   </>;
 }

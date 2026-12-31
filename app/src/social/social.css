@@ -27,6 +27,7 @@
 .post-media { position: relative; margin-inline: -4px; }
 .photos { display: flex; scroll-behavior: smooth; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-x: contain; border-radius: 26px; background: var(--soft); }
 .photos > a { display: contents; }
+.photos:focus-visible { outline-offset: -4px; }
 .photos img { flex: 0 0 100%; width: 100%; height: 100%; object-fit: cover; scroll-snap-align: center; scroll-snap-stop: always; }
 .photos::-webkit-scrollbar { display: none; }
 .dots { position: absolute; left: 20px; bottom: 16px; display: flex; gap: 5px; pointer-events: none; }
@@ -67,7 +68,7 @@
   margin: 14px calc(var(--gutter) * -1) 0; padding: 10px var(--gutter) calc(10px + env(safe-area-inset-bottom)); background: var(--paper);
 }
 .composer .face { margin-bottom: 5px; }
-.composer label { flex: 1; }
+.composer label { flex: 1; min-width: 0; }
 .composer textarea { min-height: 44px; max-height: 130px; border-radius: 22px; padding: 10px 16px; }
 .send { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 4px solid var(--paper); border-radius: 50%; color: #fff; background: var(--green); flex: none; }
 .send:disabled { cursor: default; opacity: .3; }
@@ -77,7 +78,7 @@
 }
 
 /* Action sheet */
-dialog.sheet { width: min(420px, 100vw - 16px); max-width: none; margin: auto auto calc(8px + env(safe-area-inset-bottom)); padding: 0; border-radius: 0; background: none; overflow: visible; animation: rise .28s cubic-bezier(.2, .9, .3, 1); }
+dialog.sheet { width: min(420px, 100vw - 16px); max-width: none; max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 16px); margin: auto auto calc(8px + env(safe-area-inset-bottom)); padding: 0; border-radius: 0; background: none; overflow-y: auto; overscroll-behavior: contain; animation: rise .28s cubic-bezier(.2, .9, .3, 1); }
 @keyframes rise { from { transform: translateY(60%); opacity: 0; } }
 .sheet::backdrop { background: #17201966; }
 .sheet-group { display: grid; width: 100%; border-radius: 18px; overflow: hidden; background: var(--white); }
@@ -97,6 +98,7 @@ dialog.sheet { width: min(420px, 100vw - 16px); max-width: none; margin: auto au
 .cellar-hero > img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 58%; mask-image: linear-gradient(#000 62%, #0000); -webkit-mask-image: linear-gradient(#000 62%, #0000); }
 .hero-bar { position: absolute; z-index: 1; top: calc(14px + env(safe-area-inset-top)); left: 16px; right: 16px; display: flex; justify-content: space-between; }
 .hero-bar > :only-child { margin-left: auto; }
+.hero-bar > .glass-button::after { inset-inline: -3px; }
 .hero-link { position: absolute; inset: 0; display: grid; place-items: center; }
 .hero-link:focus-visible { outline-offset: -6px; }
 .hero-link span { display: inline-flex; align-items: center; gap: 4px; padding: 11px 13px 11px 18px; border-radius: 22px; color: #fff; background: #1b130c8f; -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); font-size: .92rem; font-weight: 600; }
@@ -122,7 +124,7 @@ dialog.sheet { width: min(420px, 100vw - 16px); max-width: none; margin: auto au
 
 /* The plank stays still from side to side; the bottles slide on top of it. */
 .shelf-section { min-height: 330px; margin-inline: calc(var(--gutter) * -1); padding: 8px 0 0; background: linear-gradient(var(--paper), #ebe4d6 270px, var(--paper) 270px); }
-.shelf-section > .section-head, .shelf-section > .empty { margin-inline: var(--gutter); }
+.shelf-section > .section-head, .shelf-section > :is(.empty, [role="alert"]) { margin-inline: var(--gutter); }
 .shelf { --step: 92px; overflow: hidden; }
 .shelf-track { position: relative; z-index: 1; display: flex; height: 218px; margin: 0; padding: 0 calc(50% - var(--step) / 2); list-style: none; overflow: auto hidden; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-x: contain; -webkit-user-select: none; user-select: none; }
 .shelf-track::-webkit-scrollbar { display: none; }
@@ -151,6 +153,7 @@ dialog.sheet { width: min(420px, 100vw - 16px); max-width: none; margin: auto au
 .of-3 > :not(:first-child) .tile-bottle > span:last-child { display: none; }
 .tile-lock { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: #fffc; }
 .avatar-edit { display: grid; justify-items: center; gap: 4px; }
+.button.request-action::after { inset-block: -5px; }
 .order { list-style: none; margin: 0; padding: 0; }
 .order li { display: flex; align-items: center; height: 72px; background: var(--paper); }
 .order li + li { box-shadow: 0 -1px var(--line); }

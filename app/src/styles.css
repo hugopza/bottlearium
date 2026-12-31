@@ -97,7 +97,8 @@ small { font-size: .82rem; line-height: 1.35; color: var(--muted); }
 .mini-bottle { display: grid; place-items: center; height: 43px; width: 32px; flex: none; }
 
 .segmented { display: inline-flex; align-items: center; padding: 3px; border-radius: 20px; background: var(--field); }
-.segmented a { display: grid; place-items: center; min-width: 52px; min-height: 32px; padding-inline: 13px; border-radius: 17px; color: var(--muted); font-size: .84rem; font-weight: 600; }
+.segmented a { position: relative; display: grid; place-items: center; min-width: 52px; min-height: 32px; padding-inline: 13px; border-radius: 17px; color: var(--muted); font-size: .84rem; font-weight: 600; }
+.segmented a::after { content: ""; position: absolute; inset: -6px 0; }
 .segmented a[aria-current] { background: var(--white); color: var(--green); box-shadow: 0 1px 4px #20302a2b; }
 /* One quiet look for every field: a soft fill, no outline until it is in use. */
 .search { display: flex; align-items: center; gap: 8px; padding-left: 13px; border-radius: 13px; background: var(--field); color: var(--muted); }
@@ -134,7 +135,7 @@ select {
 .fields label, .editor > label { display: grid; align-content: start; gap: 6px; min-width: 0; font-size: .82rem; font-weight: 600; color: var(--muted); }
 .fields :is(input, select), .editor :is(input, select, textarea) { font-weight: 400; font-size: 1rem; }
 .filters { margin: 9px 0 14px; }
-.filters select { min-height: 38px; padding-block: 7px; font-size: .87rem !important; }
+.filters select { min-height: 44px; padding-block: 7px; font-size: .87rem !important; }
 .bottle-list, .memory-list { padding: 0; margin: 0; list-style: none; }
 .bottle-list li { display: flex; align-items: center; }
 .bottle-list li + li, .memory-list li + li { border-top: 1px solid #dedbd188; }
@@ -264,6 +265,10 @@ dialog.camera:focus-visible { outline: 0; }
 .sharing > p { margin-bottom: 10px; }
 .share-preview { display: grid; gap: 7px; background: var(--white); border-radius: 16px; padding: 14px; margin-top: 10px; overflow-wrap: anywhere; }
 dialog { max-width: min(420px, calc(100vw - 32px)); border: 0; border-radius: 22px; padding: 22px; background: var(--white); color: var(--ink); }
+.confirm-dialog {
+  max-width: min(420px, calc(100vw - max(16px, env(safe-area-inset-left)) - max(16px, env(safe-area-inset-right))));
+  max-height: calc(100dvh - max(16px, env(safe-area-inset-top)) - max(16px, env(safe-area-inset-bottom)));
+}
 dialog::backdrop { background: #17201992; }
 dialog .actions { margin-top: 18px; margin-bottom: 0 !important; justify-content: flex-end; }
 [role="alert"] { color: var(--danger); }

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { memo, useRef, useState } from 'react';
 import { BottleImage } from '../BottleImage.tsx';
 import { bottleName } from '../model.ts';
 import { BackLink, ConfirmDialog, Icon } from '../ui.tsx';
@@ -36,9 +36,14 @@ function Photos({ photos, href, title }: { photos: Picture[]; href?: string; tit
   </>;
 }
 
-export function PostCard({ post, full, onGone }: { post: Post; full?: boolean; onGone?: () => void }) {
+export const PostCard = memo(function PostCard({ post, full, onGone, onComments, onSave }: {
+  post: Post; full?: boolean; onGone?: () => void; onComments?: () => void; onSave?: () => void;
+}) {
   const { api, store, collection, refresh, notify } = useSession();
   const [removing, setRemoving] = useState(false);
+  const busy = useRef({ like: false, save: false, withdraw: false });
+  const [liking, setLiking] = useState(false);
+  const [saving, setSaving] = useState(false);
   const bottleHref = useBottleHref()(post.bottle, post.author);
   const own = collection.publications.find(({ id }) => id === post.id);
   const { product } = post.bottle;
@@ -49,18 +54,39 @@ export function PostCard({ post, full, onGone }: { post: Post; full?: boolean; o
   const Heading = full ? 'h1' : 'h2';
 
   const like = (liked: boolean) => (value: Post) => ({ liked, likes: value.likes + Number(liked) - Number(value.liked) });
-  function toggleLike() {
-    change(post, like(!post.liked), like(post.liked), () => api.like(post.id, !post.liked)).catch(() => notify(failure));
+  async function toggleLike() {
+    if (busy.current.like) return;
+    busy.current.like = true;
+    setLiking(true);
+    try { await change(post, like(!post.liked), like(post.liked), () => api.like(post.id, !post.liked)); }
+    catch { notify(failure); }
+    finally {
+      busy.current.like = false;
+      setLiking(false);
+    }
   }
-  function toggleSave() {
-    change(post, () => ({ saved: !post.saved }), () => ({ saved: post.saved }), () => api.save(post.id, !post.saved)).catch(() => notify(failure));
+  async function toggleSave() {
+    if (busy.current.save) return;
+    busy.current.save = true;
+    setSaving(true);
+    try {
+      await change(post, () => ({ saved: !post.saved }), () => ({ saved: post.saved }), () => api.save(post.id, !post.saved));
+      onSave?.();
+    } catch { notify(failure); }
+    finally {
+      busy.current.save = false;
+      setSaving(false);
+    }
   }
   async function remove() {
+    if (!own || busy.current.withdraw) return;
+    busy.current.withdraw = true;
     try {
-      await store.withdraw(own!.memoryId);
+      await store.withdraw(own.memoryId);
       await refresh();
       onGone?.();
     } catch { notify(failure); }
+    finally { busy.current.withdraw = false; }
   }
 
   return <article className={`post ${post.photos.length ? '' : 'no-photo'}`}>
@@ -74,13 +100,15 @@ export function PostCard({ post, full, onGone }: { post: Post; full?: boolean; o
       <ExampleTag person={post.author} />
       {own ? <MoreMenu label="Opcions de la publicació" items={[
         { label: 'Edita', onSelect: () => { location.hash = `#/record/${own.memoryId}/edita`; } },
-        { label: 'Elimina la publicació', danger: true, onSelect: () => setTimeout(() => setRemoving(true)) },
+        { label: 'Elimina la publicació', danger: true, onSelect: () => { if (!busy.current.withdraw) setRemoving(true); } },
       ]} /> : <MoreMenu label={`Opcions de la publicació de ${post.author.name}`} report={{ postId: post.id }}
         block={{ person: post.author, done: () => { refreshQueries(); onGone?.(); } }} />}
     </header>
     <div className="post-media">
       {post.photos.length > 0 && <Photos photos={post.photos} href={full ? undefined : href} title={title} />}
-      <a className="post-bottle" href={bottleHref} tabIndex={-1} aria-hidden="true"><BottleImage view={post.bottle} /></a>
+      <a className="post-bottle" href={bottleHref} aria-label={name} tabIndex={post.title ? -1 : undefined} aria-hidden={post.title ? true : undefined}>
+        <BottleImage view={post.bottle} />
+      </a>
     </div>
     <div className="post-copy">
       <Heading>{full ? title : <a href={href}>{title}</a>}</Heading>
@@ -90,12 +118,16 @@ export function PostCard({ post, full, onGone }: { post: Post; full?: boolean; o
           role={post.rating ? 'img' : undefined}>{about}</small>}</p>
     </div>
     <div className="post-actions">
-      <button type="button" className="heart" aria-pressed={post.liked} aria-label={`M’agrada, ${post.likes}`} onClick={toggleLike}>
+      <button type="button" className="heart" aria-pressed={post.liked} aria-disabled={liking} aria-label={`M’agrada, ${post.likes}`} onClick={toggleLike}>
         <Icon name="heart" />{post.likes > 0 && <span>{post.likes}</span>}</button>
-      <a href={href} aria-label={`Comentaris, ${post.comments}`}><Icon name="chat" />{post.comments > 0 && <span>{post.comments}</span>}</a>
-      <button type="button" className="keep" aria-pressed={post.saved} aria-label="Desa" onClick={toggleSave}><Icon name="save" /></button>
+      {onComments ? <button type="button" onClick={onComments} aria-label={`Comentaris, ${post.comments}`}>
+        <Icon name="chat" />{post.comments > 0 && <span>{post.comments}</span>}
+      </button> : <a href={href} aria-label={`Comentaris, ${post.comments}`}>
+        <Icon name="chat" />{post.comments > 0 && <span>{post.comments}</span>}
+      </a>}
+      <button type="button" className="keep" aria-pressed={post.saved} aria-disabled={saving} aria-label="Desa" onClick={toggleSave}><Icon name="save" /></button>
     </div>
     {removing && <ConfirmDialog label="Elimina la publicació" question="Desapareixerà del feed. El record es queda a la teva col·lecció."
       onClose={() => setRemoving(false)} onConfirm={() => void remove()} />}
   </article>;
-}
+});

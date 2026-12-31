@@ -16,18 +16,21 @@ export function useBottleHref() {
     ? `#/ampolla/${bottle.id}` : personHref(owner.handle, `ampolla/${bottle.id}`);
 }
 
-export function PictureImage({ picture, alt, className, onRatio }: {
-  picture: Picture; alt: string; className?: string; onRatio?: (ratio: number) => void;
+export function PictureImage({ picture, alt, className, onRatio, size }: {
+  picture: Picture; alt: string; className?: string; onRatio?: (ratio: number) => void; size?: number;
 }) {
-  const [url, setUrl] = useState(typeof picture === 'string' ? picture : '');
+  const [object, setObject] = useState<{ picture: Blob; url: string }>();
   useEffect(() => {
-    if (typeof picture === 'string') { setUrl(picture); return; }
+    if (typeof picture === 'string') { setObject(undefined); return; }
     const objectUrl = URL.createObjectURL(picture);
-    setUrl(objectUrl);
+    setObject({ picture, url: objectUrl });
     return () => URL.revokeObjectURL(objectUrl);
   }, [picture]);
-  return url ? <img className={className} src={url} alt={alt} loading="lazy" decoding="async" draggable={false}
-    onLoad={({ currentTarget: { naturalWidth, naturalHeight } }) => onRatio?.(naturalWidth / naturalHeight)} /> : null;
+  const url = typeof picture === 'string' ? picture : object?.picture === picture ? object.url : undefined;
+  return url ? <img className={className} src={url} alt={alt} width={size} height={size} loading="lazy" decoding="async" draggable={false}
+    onLoad={({ currentTarget: { naturalWidth, naturalHeight } }) => {
+      if (naturalWidth && naturalHeight) onRatio?.(naturalWidth / naturalHeight);
+    }} /> : null;
 }
 
 const colors = ['#b5553c', '#3f6b57', '#8a6a2f', '#5a5d86', '#7d4a63', '#3d6a80'];
@@ -35,7 +38,7 @@ const colors = ['#b5553c', '#3f6b57', '#8a6a2f', '#5a5d86', '#7d4a63', '#3d6a80'
 export function Avatar({ person: { id, name, avatar }, size }: { person: PersonRef; size: number }) {
   const tone = [...id].reduce((sum, letter) => (sum * 22 + letter.charCodeAt(0)) % 997, 0) % colors.length;
   return <span className="face" style={{ width: size, height: size, fontSize: size * .4, background: colors[tone] }} aria-hidden="true">
-    {avatar ? <PictureImage picture={avatar} alt="" /> : name.trim().charAt(0).toLocaleUpperCase('ca')}
+    {avatar ? <PictureImage picture={avatar} alt="" size={size} /> : name.trim().charAt(0).toLocaleUpperCase('ca')}
   </span>;
 }
 
@@ -48,15 +51,25 @@ export type SheetItem = { label: string; danger?: boolean; onSelect: () => void 
 /** Actions that come up from the bottom of the screen. */
 export function Sheet({ title, items, onClose }: { title?: string; items: SheetItem[]; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => { dialog.current?.showModal(); }, []);
-  return <dialog ref={dialog} className="sheet" aria-label={title ?? 'Opcions'} onClose={onClose}
+  const cancel = useRef<HTMLButtonElement>(null);
+  const selected = useRef<() => void>(undefined);
+  useEffect(() => {
+    dialog.current?.showModal();
+    cancel.current?.focus();
+  }, []);
+  return <dialog ref={dialog} className="sheet" aria-label={title ?? 'Opcions'} onClose={() => {
+    const action = selected.current;
+    selected.current = undefined;
+    onClose();
+    action?.();
+  }}
     onClick={(event) => { if (event.target === dialog.current) dialog.current?.close(); }}>
     <div className="sheet-group">
       {title && <p>{title}</p>}
       {items.map(({ label, danger, onSelect }) => <button key={label} type="button" className={danger ? 'sheet-danger' : undefined}
-        onClick={() => { dialog.current?.close(); onSelect(); }}>{label}</button>)}
+        onClick={() => { selected.current = onSelect; dialog.current?.close(); }}>{label}</button>)}
     </div>
-    <button type="button" className="sheet-group sheet-cancel" autoFocus onClick={() => dialog.current?.close()}>Cancel·la</button>
+    <button ref={cancel} type="button" className="sheet-group sheet-cancel" onClick={() => dialog.current?.close()}>Cancel·la</button>
   </dialog>;
 }
 
@@ -69,18 +82,23 @@ export function MoreMenu({ label, className = 'plain-button', items = [], report
 }) {
   const { api, notify } = useSession();
   const [open, setOpen] = useState<'menu' | 'report' | 'block'>();
+  const working = useRef(false);
   const close = () => setOpen(undefined);
   const attempt = async (action: () => Promise<unknown>, done: () => void) => {
+    if (working.current) return;
+    working.current = true;
     try { await action(); done(); } catch { notify(failure); }
+    finally { working.current = false; }
   };
-  // The next sheet opens once this one has finished closing.
-  const then = (next: 'report' | 'block') => () => setTimeout(() => setOpen(next));
   return <>
-    <button type="button" className={className} aria-label={label} aria-haspopup="dialog" onClick={() => setOpen('menu')}><Icon name="more" /></button>
+    <button type="button" className={className} aria-label={label} aria-haspopup="dialog" onClick={(event) => {
+      event.currentTarget.focus({ preventScroll: true });
+      setOpen('menu');
+    }}><Icon name="more" /></button>
     {open === 'menu' && <Sheet onClose={close} items={[
       ...items,
-      ...(report ? [{ label: 'Denuncia', danger: true, onSelect: then('report') }] : []),
-      ...(block ? [{ label: `Bloqueja ${block.person.name}`, danger: true, onSelect: then('block') }] : []),
+      ...(report ? [{ label: 'Denuncia', danger: true, onSelect: () => setOpen('report') }] : []),
+      ...(block ? [{ label: `Bloqueja ${block.person.name}`, danger: true, onSelect: () => setOpen('block') }] : []),
     ]} />}
     {open === 'report' && <Sheet key="report" title="Per què ho denuncies?" onClose={close} items={reasons.map((reason) => ({
       label: reason, onSelect: () => void attempt(() => api.report(report!, reason), () => notify('Denúncia desada en aquest navegador.')),
@@ -94,21 +112,34 @@ export function MoreMenu({ label, className = 'plain-button', items = [], report
 export function FollowButton({ person, small }: { person: Person; small?: boolean }) {
   const { api, notify } = useSession();
   const [leaving, setLeaving] = useState(false);
+  const [working, setWorking] = useState(false);
   const { relation, name, isPrivate } = person;
   if (relation === 'self') return null;
 
-  function set(next: 'none' | 'requested' | 'following') {
+  async function set(next: 'none' | 'requested' | 'following') {
+    if (working) return;
+    setWorking(true);
     const send = next === 'none' ? () => api.unfollow(person.id) : () => api.follow(person.id);
     const move = (from: Person['relation'], to: Person['relation']) => (value: Person) => ({
       relation: to, followers: value.followers + Number(to === 'following') - Number(from === 'following'),
     });
-    change(person, move(relation, next), move(next, relation), send).catch(() => notify(failure));
+    try { await change(person, move(relation, next), move(next, relation), send); }
+    catch { notify(failure); }
+    finally { setWorking(false); }
   }
 
   return <>
     <button type="button" className={`button follow ${small ? 'small' : ''} ${relation === 'none' ? 'primary' : 'secondary'}`}
       aria-label={`${relation === 'none' ? 'Segueix' : relation === 'requested' ? 'Sol·licitat' : 'Seguint'}: ${name}`}
-      onClick={() => relation === 'none' ? set(isPrivate ? 'requested' : 'following') : setLeaving(true)}>
+      aria-disabled={working}
+      onClick={(event) => {
+        if (working) return;
+        if (relation === 'none') void set(isPrivate ? 'requested' : 'following');
+        else {
+          event.currentTarget.focus({ preventScroll: true });
+          setLeaving(true);
+        }
+      }}>
       {relation === 'none' ? 'Segueix' : relation === 'requested' ? 'Sol·licitat' : 'Seguint'}
     </button>
     {leaving && <Sheet title={name} onClose={() => setLeaving(false)} items={[{
