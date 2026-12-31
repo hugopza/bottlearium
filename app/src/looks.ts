@@ -152,6 +152,30 @@ async function patiently<T>(key: string, read: () => Promise<T>): Promise<{ valu
   } finally { removeEventListener('pagehide', leave); }
 }
 
+const PAIRS = 'bottlearium-back-pairs', looked = new Set<string>();
+
+/**
+ * Once on each device: bottles saved when only one label behind was looked for may have two. What they have stays
+ * otherwise. One bottle at a time, so that new ones go first; false when none is left.
+ */
+async function findPair(store: CollectionStore, onReady: () => Promise<void>) {
+  try { if (localStorage.getItem(PAIRS)) return false; } catch { return false; }
+  const one = (await store.snapshot()).bottles.map(({ bottle }) => bottle).find(({ id, labels, backRead, appearance }) =>
+    !looked.has(id) && labels?.back && backRead === labels.back.id && (appearance?.backLabel?.outline?.length ?? 0) < 2);
+  if (!one) {
+    try { localStorage.setItem(PAIRS, '1'); } catch { /* Looked for again next time. */ }
+    return false;
+  }
+  looked.add(one.id);
+  const back = one.labels!.back!, key = `pair-${back.id}`, label = (await patiently(key, () => backOf(back, one.appearance)))?.value;
+  forgetCount(key);
+  if (label && (!one.appearance?.backLabel || (label.outline?.length ?? 0) > 1)) {
+    await store.setBackLabel(one, label);
+    await onReady();
+  }
+  return true;
+}
+
 let filling = false;
 
 /** Reads the saved bottles that still lack their look, one by one, and tells when each is ready. Labels behind come last. */
@@ -162,7 +186,10 @@ export async function fillLooks(store: CollectionStore, onReady: () => Promise<v
     for (;;) {
       const { bottles } = await store.snapshot(), plain = bottles.find(isBeingRead)?.bottle;
       const next = plain ?? bottles.find(lacksBack)?.bottle;
-      if (!next) return;
+      if (!next) {
+        if (await findPair(store, onReady)) continue;
+        return;
+      }
       const photos = { front: next.labels?.front, whole: next.photo }, back = next.labels?.back;
       const key = plain ? keyOf(photos) : `back-${back!.id}`;
       if (plain) await store.setAppearance(next, (await patiently(key, () => lookOf(photos)))?.value ?? {});
