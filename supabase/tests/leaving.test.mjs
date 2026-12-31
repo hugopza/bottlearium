@@ -329,3 +329,21 @@ test('the copy has the points of the memories with their pictures, and both when
   assert.deepEqual((await Promise.all(own.map(async ({ title, place: { point, picture } }) => [point.lat, title, await picture?.text()]))).sort(),
     [[2, 'Moved', 'two'], [3, 'Moved', 'three'], [5, 'Same', 'five']]);
 });
+
+test('the copy has the labels behind, also without the photo that they were read from', async () => {
+  await clear();
+  const ada = await d.person('labelsbehind'), part = () => ({ ...image(), bottom: 0.1, top: 0.3, width: 0.8 });
+  const [alone, read, blank, photo] = [part(), part(), image(), image()], back = image(), front = part();
+  await use(ada, async ({ store }) => {
+    await store.saveBottle(bottle('Alone', { photo, appearance: { label: front, backLabel: alone } }));
+    await store.saveBottle(bottle('Read', { photo: image(), labels: { back }, appearance: { label: part(), backLabel: read }, backRead: back.id }));
+    await store.saveBottle(bottle('Blank', { photo: image(), labels: { back: blank }, appearance: { label: part() }, backRead: blank.id }));
+  });
+  // One that was already here, with nothing behind.
+  await use(null, ({ store }) => store.saveBottle(bottle('Alone', { photo, appearance: { label: front } })));
+  await remove(ada, {}, true);
+  await removeLeft(notes);
+  const { bottles } = await use(null, ({ store }) => store.snapshot());
+  const of = (name) => { const { bottle: it } = bottles.find(({ product }) => product.name === name); return [it.labels?.back?.id, it.appearance.backLabel?.id, it.backRead]; };
+  assert.deepEqual([of('Alone'), of('Read'), of('Blank')], [[undefined, alone.id, undefined], [back.id, read.id, back.id], [blank.id, undefined, blank.id]]);
+});

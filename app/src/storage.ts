@@ -23,13 +23,16 @@ export const samePictures = (a: Pick<Bottle, 'photo' | 'labels'>, b: Pick<Bottle
   a.photo?.id === b.photo?.id && a.labels?.front?.id === b.labels?.front?.id;
 
 /** The bottle with the back label of its own back photo, which `source` may already have read. Otherwise it is still to be read. */
-function withBack(bottle: Bottle, source: Bottle = bottle): Bottle {
+export function withBack(bottle: Bottle, source: Bottle = bottle): Bottle {
   const back = bottle.labels?.back?.id, { backLabel: _, ...look } = bottle.appearance ?? {};
-  // Without a mark it came with its look, from another device.
-  const own = Boolean(back) && back === source.labels?.back?.id && (!source.backRead || source.backRead === back);
+  // Without a mark it came with its look, from another device: perhaps even without the photo.
+  const own = back === source.labels?.back?.id && (!source.backRead || source.backRead === back);
   const backLabel = own ? source.appearance?.backLabel : undefined;
   return { ...bottle, backRead: own ? source.backRead : undefined, appearance: bottle.appearance && (backLabel ? { ...look, backLabel } : look) };
 }
+
+/** Which of the two gives the label behind when a bottle is completed with another. */
+export const backSource = (own: Bottle, other: Bottle) => own.labels?.back || (own.appearance?.backLabel && !other.labels?.back) ? own : other;
 
 function writeBottle(transaction: IDBTransaction, view: BottleView) {
   if (view.geometry) transaction.objectStore('geometries').put(view.geometry);
@@ -236,7 +239,7 @@ export class CollectionStore {
         const next = { ...own, photo: own.photo ?? photo, labels: front || back ? { front, back } : undefined };
         // With other pictures the look has to be read again, unless the scan brings that of these same ones.
         const appearance = samePictures(next, own) && own.appearance ? own.appearance : samePictures(next, view.bottle) ? view.bottle.appearance : undefined;
-        transaction.objectStore('bottles').put(withBack({ ...next, appearance }, own.labels?.back ? own : view.bottle));
+        transaction.objectStore('bottles').put(withBack({ ...next, appearance }, backSource(own, view.bottle)));
       }
       memories.add({
         ...memory, bottleId: selected?.bottle.id ?? view.bottle.id,

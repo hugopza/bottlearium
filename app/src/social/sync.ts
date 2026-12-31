@@ -1,7 +1,7 @@
 import { bottleMatch } from '../model.ts';
 import type { Appearance, Bottle, BottleView, GeometryFamily, Memory, Photo, Place, Sharing } from '../model.ts';
 import { samePoint } from '../place/place.ts';
-import { DuplicateBottleError, openCollection, samePictures, saveMemoryAndPublication } from '../storage.ts';
+import { backSource, DuplicateBottleError, openCollection, samePictures, saveMemoryAndPublication, withBack } from '../storage.ts';
 import { cleanAppearance, isId, labelSides, pointOf, ServerError } from './supabase.ts';
 import type { OwnBottle, OwnMemory, PhotoKind, PhotoRow, Server } from './supabase.ts';
 
@@ -149,7 +149,7 @@ export async function openBase(person: string | null, name = person ? `bottleari
   const listeners = new Set<() => void>();
   const tell = () => { for (const listener of listeners) listener(); };
   const raw = {
-    snapshot: store.snapshot.bind(store), saveBottle: store.saveBottle.bind(store), setAppearance: store.setAppearance.bind(store),
+    snapshot: store.snapshot.bind(store), saveBottle: store.saveBottle.bind(store), setAppearance: store.setAppearance.bind(store), setBackLabel: store.setBackLabel.bind(store),
     setFavorites: store.setFavorites.bind(store), saveScan: store.saveScan.bind(store), saveMemory: store.saveMemory.bind(store),
     finishPublication: store.finishPublication.bind(store), withdraw: store.withdraw.bind(store),
     deleteMemory: store.deleteMemory.bind(store), deleteBottle: store.deleteBottle.bind(store),
@@ -260,6 +260,7 @@ export async function openBase(person: string | null, name = person ? `bottleari
     await notePhotos(slots.flatMap((kind) => given[kind] && given[kind].id !== kept[kind]?.id ? [photoRow(id, given[kind].id, kind, 0, true)] : []));
   });
   store.setAppearance = (...args) => change(() => raw.setAppearance(...args));
+  store.setBackLabel = (...args) => change(() => raw.setBackLabel(...args));
   store.setFavorites = (ids) => change(({ aliases }) => raw.setFavorites(ids.map((id) => aliases.get(id) ?? id)));
   store.withdraw = (id) => change(() => raw.withdraw(id));
   store.deleteMemory = (id) => change(() => raw.deleteMemory(id));
@@ -290,7 +291,11 @@ export async function openBase(person: string | null, name = person ? `bottleari
     change(photos);
     const all = [...photos.values()], slot = (kind: PhotoKind) => all.find((entry) => entry.kind === kind)?.photo;
     if (memory) await putMemory({ ...memory, photos: all.map(({ photo }) => photo) }, sharing.get(id) ?? null);
-    if (view) await putBottle({ ...view, bottle: withPhotos(view.bottle, { whole: slot('whole'), front: slot('front'), back: slot('back') }) });
+    if (view) {
+      const bottle = withPhotos(view.bottle, { whole: slot('whole'), front: slot('front'), back: slot('back') });
+      // The label behind goes with its photo. One that arrived before the photo is of it, and it is not read again.
+      await putBottle({ ...view, bottle: view.bottle.labels?.back ? withBack(bottle, view.bottle) : bottle });
+    }
   }
   /** The old id still leads to the bottle, for a form that was open. */
   async function rename(from: string, to: string, entry?: Entry) {
@@ -397,8 +402,17 @@ export async function openBase(person: string | null, name = person ? `bottleari
           id: row.id, bottleId: row.bottle_id, title: row.title, comment: row.comment, date: row.date,
           place: withPicture({ region: row.region, exact: row.exact, ...(point && { point }) }, current?.place), rating: row.rating ?? undefined, photos: current?.photos ?? [],
         }, audience && precision ? { audience, precision } : null, row.published_at);
-      } else await putBottle(bottleView(row, state.bottles.get(row.id)));
-      await putEntry({ id: row.id, revision: row.revision! });
+        await putEntry({ id: row.id, revision: row.revision! });
+      } else {
+        const current = state.bottles.get(row.id), view = bottleView(row, current), back = current?.bottle.labels?.back?.id;
+        const had = current && bottleRow(current).appearance?.backLabel, lost = had && !row.appearance?.backLabel;
+        // Nobody can read it better than from this photo: another device sent a look without it, and it goes up again.
+        const good = lost && row.appearance && back && [...rows.values()].filter((photo) => photo.item_id === row.id && photo.kind === 'back' && !photo.removed).at(-1)?.id === back;
+        const { appearance } = view.bottle, backLabel = current?.bottle.appearance?.backLabel;
+        await putBottle(!lost ? view : { ...view, bottle: { ...view.bottle, ...(good ? { appearance: { ...appearance, backLabel } } : { backRead: undefined }) } });
+        await putEntry({ id: row.id, revision: row.revision!, ...(good && { dirty: crypto.randomUUID(), parts: ['look'] }) });
+        if (good) again = true;
+      }
       result.changed = true;
     }
     /** Unless it is being changed here: then it is for the next time. */
@@ -508,6 +522,17 @@ export async function openBase(person: string | null, name = person ? `bottleari
         notes.put({ id: 'unsent', ids: [...unsent, ...(old?.ids ?? []).filter((id) => !seen.has(id))] });
       });
     });
+    // Labels first: a photo of the back without its label is one still to be read.
+    for (const { id, side, place } of wanted) {
+      const blob = await server.download('labels', place.id);
+      if (blob) await exclusive(async () => {
+        const view = (await readState()).bottles.get(id);
+        if (!view || (await readEntries()).get(id)?.dirty) return;
+        await putBottle({ ...view, bottle: { ...view.bottle, appearance: { ...view.bottle.appearance, [side]: { ...place, blob } } } });
+        result.changed = true;
+      });
+      step();
+    }
     for (const row of downloads) {
       const blob = await server.download('photos', row.id);
       if (blob) await exclusive(async () => {
@@ -524,28 +549,17 @@ export async function openBase(person: string | null, name = person ? `bottleari
       });
       step();
     }
-    for (const { id, side, place } of wanted) {
-      const blob = await server.download('labels', place.id);
-      if (blob) await exclusive(async () => {
-        const view = (await readState()).bottles.get(id);
-        if (!view || (await readEntries()).get(id)?.dirty) return;
-        await putBottle({ ...view, bottle: { ...view.bottle, appearance: { ...view.bottle.appearance, [side]: { ...place, blob } } } });
-        result.changed = true;
-      });
-      step();
-    }
     return again;
   }
 
   return {
     person, store,
     /** The only way to take a photo away: from a bottle or a memory, by id. Call it before saving the rest of the form. */
-    removePhotos: (id: string, ids: string[]) => exclusive(async () => {
-      const { bottles, aliases } = await readState(), item = aliases.get(id) ?? id;
+    removePhotos: (id: string, ids: string[]) => change(async ({ bottles, aliases }) => {
+      const item = aliases.get(id) ?? id;
       // Of a bottle, any slot will do: it only matters that it is an original.
       await notePhotos(ids.map((photo) => photoRow(item, photo, bottles.has(item) ? 'whole' : 'memory', 0, true)));
       await setPhotos(item, (photos) => { for (const id of ids) photos.delete(id); });
-      tell();
     }),
     /** After each change, to sync it. Returns the function that stops listening. */
     onChange(listener: () => void) {
@@ -673,7 +687,8 @@ export const bringTo = (target: Base, source: Base, publish: string[]) => bringi
       // It keeps its photos and gains the ones it lacked.
       const has = photosOf(twin.bottle), bottle = withPhotos(twin.bottle, { whole: has.whole ?? given.whole, front: has.front ?? given.front, back: has.back ?? given.back });
       if (slots.some((kind) => !has[kind] && given[kind])) {
-        await target.store.saveBottle({ ...twin, bottle: { ...bottle, appearance: samePictures(bottle, twin.bottle) ? twin.bottle.appearance : undefined } });
+        const appearance = samePictures(bottle, twin.bottle) ? twin.bottle.appearance : undefined;
+        await target.store.saveBottle({ ...twin, bottle: withBack({ ...bottle, appearance }, backSource(twin.bottle, view.bottle)) });
         to = await target.read();
       }
       const mark = markOf(to, twin.bottle.id);
@@ -684,7 +699,7 @@ export const bringTo = (target: Base, source: Base, publish: string[]) => bringi
     if (!old) await note(id, copy, markOf(from, id), false);
     const next = bottleView({ ...bottleRow(view), id: copy }, old);
     try {
-      await target.store.saveBottle({ ...next, bottle: { ...withPhotos(next.bottle, given), addedAt: view.bottle.addedAt, appearance: view.bottle.appearance } });
+      await target.store.saveBottle({ ...next, bottle: { ...withPhotos(next.bottle, given), addedAt: view.bottle.addedAt, appearance: view.bottle.appearance, backRead: view.bottle.backRead } });
     } catch (error) {
       if (!(error instanceof DuplicateBottleError)) throw error;
       left.push(id); // Changed until it became another one that is there too.
@@ -746,7 +761,9 @@ export const keepAll = (target: Base, source: Base, elsewhere: Elsewhere = []) =
     const has = photosOf(there.bottle), given = photosOf(view.bottle), old = new Map(fieldsOf(there));
     if (slots.some((kind) => has[kind] && given[kind] && has[kind].id !== given[kind].id)) return false;
     if (!newer && fieldsOf(view).some(([key, value]) => value !== null && old.get(key) !== null && old.get(key) !== value)) return false;
-    if (slots.every((kind) => !given[kind] || has[kind]) && fieldsOf(view).every(([key, value]) => value === null || value === old.get(key))) return true;
+    // Without its photo, a label behind cannot be read again.
+    const behind = backSource(there.bottle, view.bottle), only = view.bottle.appearance?.backLabel && !there.bottle.appearance?.backLabel && !has.back;
+    if (!only && slots.every((kind) => !given[kind] || has[kind]) && fieldsOf(view).every(([key, value]) => value === null || value === old.get(key))) return true;
     const bottle = withPhotos(there.bottle, { whole: has.whole ?? given.whole, front: has.front ?? given.front, back: has.back ?? given.back });
     const look = [there.bottle, view.bottle].find((other) => other.appearance && samePictures(other, bottle));
     const geometry = view.geometry ?? there.geometry;
@@ -755,7 +772,7 @@ export const keepAll = (target: Base, source: Base, elsewhere: Elsewhere = []) =
         product: { ...there.product, ...known(view.product), id: there.product.id },
         edition: { ...there.edition, ...known(view.edition), id: there.edition.id, productId: there.product.id },
         variant: { ...there.variant, ...known(view.variant), id: there.variant.id, editionId: there.edition.id, geometryId: geometry?.id },
-        bottle: { ...bottle, appearance: look?.appearance }, geometry,
+        bottle: withBack({ ...bottle, appearance: look?.appearance }, behind), geometry,
       });
     } catch (error) {
       if (error instanceof DuplicateBottleError) return false;

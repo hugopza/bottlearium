@@ -1,6 +1,7 @@
 // Two devices and one account: app/src/social/sync.ts over the local database.
 import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';
+import { lacksBack } from '../../app/src/bottleLook.ts';
 import { exampleBottles } from '../../app/src/examples.ts';
 import { openCollection, saveMemoryAndPublication } from '../../app/src/storage.ts';
 import { bringTo, openBase, sharedIn } from '../../app/src/social/sync.ts';
@@ -967,4 +968,119 @@ test('bringing a collection keeps the points and their pictures, and brings a po
   await guest.remember({ ...entry, title: 'Again', place: placed(elsewhere, 'other') });
   await bringTo(mine.base, guest.base, []);
   assert.deepEqual([(await placeOf(mine, id)).point, await pictureOf(mine, id)], [elsewhere, 'other']);
+});
+
+const behind = () => ({ ...image(), bottom: 0.1, top: 0.3, width: 0.8 });
+const alfa = async ({ store }) => (await store.snapshot()).bottles.find(({ product }) => product.name === 'Alfa');
+/** [photo of the back, label behind, whether it is still to be read]. */
+const backOf = async (it) => { const view = await alfa(it); return [view.bottle.labels?.back?.id, view.bottle.appearance?.backLabel?.id, lacksBack(view)]; };
+/** Like the form of a bottle does. */
+async function replaceBack(it, back) {
+  const { bottle: { appearance, backRead: _, labels, ...bottle }, ...view } = await alfa(it), { backLabel: __, ...look } = appearance;
+  await it.store.saveBottle({ ...view, bottle: { ...bottle, appearance: look, labels: { ...labels, back } } });
+  await it.base.removePhotos(bottle.id, [labels.back.id]);
+}
+async function scanned(handle) {
+  const [a, b, account] = await pair(handle), back = image(), label = behind();
+  await a.store.saveBottle(bottle('Alfa', { photo: image(), labels: { front: image(), back }, appearance: { label: { ...image(), bottom: 0.1, top: 0.4, width: 1 }, glass: '#102030' } }));
+  return { a, b, account, back, label };
+}
+
+test('a label behind that is read after saving goes up, and the other device does not read it again, not even halfway', async () => {
+  const { a, b, account, back, label } = await scanned('readlater');
+  await a.run();
+  assert.deepEqual(await backOf(a), [back.id, undefined, true]);
+  let told = 0;
+  a.base.onChange(() => { told += 1; });
+  await a.store.setBackLabel((await alfa(a)).bottle, label);
+  assert.ok(told && await a.pending());
+  await a.run();
+  // Whatever arrives first, it never looks as if it had to be read.
+  const { own } = connect(d, account), seen = [];
+  await b.base.sync({ ...own, download: async (...args) => { const view = await alfa(b); if (view) seen.push(lacksBack(view)); return own.download(...args); } });
+  assert.ok(seen.length && !seen.includes(true));
+  for (const it of [a, b]) assert.deepEqual(await backOf(it), [back.id, label.id, false]);
+  await settled(a, b);
+});
+
+test('replacing or removing the photo of the back takes its label from the account and from the other device', async () => {
+  const { a, b, back, label } = await scanned('replacedback');
+  await a.store.setBackLabel((await alfa(a)).bottle, label);
+  await a.run();
+  await b.run();
+  const next = image(), newer = behind();
+  await replaceBack(b, next);
+  assert.deepEqual(await backOf(b), [next.id, undefined, true]);
+  await b.run();
+  await a.run();
+  assert.deepEqual(await backOf(a), [next.id, undefined, true]);
+  await b.store.setBackLabel((await alfa(b)).bottle, newer);
+  await b.run();
+  await a.run();
+  // The device that had read the old one does not read the new one, which came read.
+  for (const it of [a, b]) assert.deepEqual(await backOf(it), [next.id, newer.id, false]);
+  await settled(a, b);
+
+  await replaceBack(a, undefined);
+  assert.deepEqual(await backOf(a), [undefined, undefined, false]);
+  await a.run();
+  await b.run();
+  for (const it of [a, b]) assert.deepEqual(await backOf(it), [undefined, undefined, false]);
+  assert.equal((await connect(d, a.base.person).own.read()).bottles[0].appearance.backLabel, undefined);
+  await settled(a, b);
+  assert.ok(back.id);
+});
+
+test('a device without the photo of the back keeps its label when it edits the bottle, or adds a scan to it', async () => {
+  const { a, b, account, back, label } = await scanned('noback');
+  await a.store.setBackLabel((await alfa(a)).bottle, label);
+  await a.run();
+  await d.db.query('delete from storage.objects where name = $1', [`${account}/${back.id}`]);
+  await b.run();
+  assert.deepEqual(await backOf(b), [undefined, label.id, false]);
+  const { bottle: { appearance, ...it }, ...view } = await alfa(b), { backLabel: _, ...look } = appearance;
+  await b.store.saveBottle({ ...view, product: { ...view.product, origin: 'Priorat' }, bottle: { ...it, appearance: look } });
+  assert.equal((await alfa(b)).bottle.appearance.backLabel.id, label.id);
+  const scan = bottle('Alfa');
+  await b.store.saveScan(scan, memory(scan.bottle.id), null);
+  assert.equal((await alfa(b)).bottle.appearance.backLabel.id, label.id);
+  for (const device of [b, a, b]) await device.run();
+  for (const device of [a, b]) assert.deepEqual(await backOf(device), [back.id, label.id, false]);
+});
+
+test('a look that arrives without the label behind does not take a good one, and both end the same', async () => {
+  const { a, b, back, label } = await scanned('otherlook');
+  await a.run();
+  await b.run();
+  await a.store.setBackLabel((await alfa(a)).bottle, label);
+  await a.run();
+  // The other one, still without it, reads the front again.
+  const { bottle: mine } = await alfa(b), { label: front } = mine.appearance;
+  await b.store.setAppearance(mine, { label: front, glass: '#405060' });
+  let saves = 0;
+  const count = { before: async (path) => { if (path.endsWith('save_bottle')) saves += 1; } };
+  for (const it of [b, a, b, a, b]) await it.run(count);
+  for (const it of [a, b]) assert.deepEqual([await backOf(it), (await alfa(it)).bottle.appearance.glass], [[back.id, label.id, false], '#405060']);
+  assert.ok(saves <= 3, `${saves} saves`);
+  await settled(a, b);
+
+  // One that the server would not take is not tried again and again.
+  await a.store.setBackLabel((await alfa(a)).bottle, { ...label, id: uuid(), bottom: 0.9 });
+  for (const it of [a, b, a]) await it.run();
+  assert.equal(await a.pending(), 0);
+});
+
+test('bringing a bottle takes its label behind, and that it was already looked at', async () => {
+  const [guest, mine] = [await device(null), await device(await d.person('broughtback'))];
+  const read = image(), blank = image(), label = behind();
+  const look = () => ({ label: { ...image(), bottom: 0.1, top: 0.4, width: 1 } });
+  const wine = bottle('Alfa', { photo: image(), labels: { back: read }, appearance: { ...look(), backLabel: label }, backRead: read.id });
+  await guest.store.saveBottle(wine);
+  await guest.store.saveBottle(bottle('Beta', { photo: image(), labels: { back: blank }, appearance: look(), backRead: blank.id }));
+  // It was already there, without the photo of the back.
+  await mine.store.saveBottle(bottle('Alfa', { photo: wine.bottle.photo, appearance: look() }));
+  await bringTo(mine.base, guest.base, []);
+  assert.deepEqual(await backOf(mine), [read.id, label.id, false]);
+  const beta = (await mine.store.snapshot()).bottles.find(({ product }) => product.name === 'Beta');
+  assert.deepEqual([beta.bottle.labels.back.id, beta.bottle.appearance.backLabel, lacksBack(beta)], [blank.id, undefined, false]);
 });
