@@ -3,6 +3,7 @@
   "framework": "vite",
   "buildCommand": "npm run models && npm run build",
   "outputDirectory": "dist",
+  "cleanUrls": true,
   "headers": [
     {
       "source": "/(.*)",

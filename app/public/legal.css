@@ -1,0 +1,20 @@
+/* The privacy and terms pages: static, without the app. Same colours and type as src/styles.css. */
+:root { font-family: "Aptos", "Segoe UI", system-ui, sans-serif; color: #20261f; background: #f8f6f0; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; padding: env(safe-area-inset-top) max(22px, env(safe-area-inset-right)) calc(40px + env(safe-area-inset-bottom)) max(22px, env(safe-area-inset-left)); }
+header, main, footer { max-width: 620px; margin: 0 auto; }
+header { min-height: 60px; display: flex; align-items: center; }
+header a { display: flex; align-items: center; min-height: 44px; }
+h1, h2 { margin: 0; color: #204839; font-family: ui-serif, "New York", Georgia, serif; font-weight: 400; letter-spacing: -.02em; line-height: 1.15; }
+h1 { margin-top: 18px; font-size: 2.12rem; }
+h2 { margin-top: 36px; font-size: 1.38rem; }
+p, ul { margin: 12px 0 0; line-height: 1.58; }
+ul { padding: 0 0 0 19px; }
+li + li { margin-top: 8px; }
+li::marker { color: #9a9d8e; }
+strong { font-weight: 600; }
+.muted { margin-top: 6px; color: #585e53; font-size: .91rem; }
+main a { color: #204839; text-decoration: underline; text-decoration-color: #20483966; text-underline-offset: 3px; overflow-wrap: anywhere; }
+:focus-visible { outline: 3px solid #347758; outline-offset: 3px; }
+footer { display: flex; gap: 22px; margin-top: 44px; padding-top: 10px; border-top: 1px solid #dedbd1; }
+footer a { display: flex; align-items: center; min-height: 44px; color: #585e53; font-size: .91rem; text-decoration: none; }

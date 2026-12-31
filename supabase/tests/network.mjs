@@ -11,7 +11,7 @@ const uuid = () => crypto.randomUUID();
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 /** The server for `me`, while the session is that of `id`. `cutAfter` drops the connection after that many requests; `before` and `after` run around each. */
-export function connect(d, id, state = {}, me = id) {
+export function connect(d, id, state = {}, me = id, links = undefined) {
   state.requests = 0;
   async function fetch(input, { method = 'GET', body } = {}) {
     state.requests += 1;
@@ -52,7 +52,7 @@ export function connect(d, id, state = {}, me = id) {
   return Object.assign(createServer(client, me, async (blob) => {
     if (blob.type === 'broken') throw new Error('Cannot decode');
     return blob;
-  }), { id, state });
+  }, links), { id, state });
 }
 
 export const image = (type = 'image/jpeg') => ({ id: uuid(), blob: new Blob(['x'], { type }) });

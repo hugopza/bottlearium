@@ -3,6 +3,7 @@ import type { Appearance, Audience, BottleView, Category, GeometryFamily, LabelP
 import type { Point as MapPoint, PublicPlace } from '../place/place.ts';
 import type { Activity, News, Page, Person, PersonRef, Post, PostComment, Relation, SocialApi } from './api.ts';
 import { HandleTakenError } from './errors.ts';
+import { forgetLinks, linksOf } from './links.ts';
 
 // The server version of SocialApi, and the user's own collection for sync.ts. Every privacy rule is
 // enforced by the database (supabase/migrations); nothing here is a safeguard.
@@ -181,8 +182,7 @@ function toPlace({ region, exact, lat, lon }: PostRow): PublicPlace | undefined 
 export const pointOf = ({ lat, lon }: { lat: number | null; lon: number | null }): MapPoint | undefined => lat == null || lon == null ? undefined : { lat, lon };
 
 /** The server as one person sees it. Every call says who, and fails with 'other_person' if by then it is somebody else. */
-export function createServer(client: SupabaseClient, me: string, shrink = shrinkImage) {
-  const links = new Map<string, { url: string; until: number }>();
+export function createServer(client: SupabaseClient, me: string, shrink = shrinkImage, links = linksOf(me)) {
   const labels = new Map<string, Promise<Blob | undefined>>();
 
   async function call<T>(name: string, args: Record<string, unknown> = {}): Promise<T> {
@@ -193,14 +193,14 @@ export function createServer(client: SupabaseClient, me: string, shrink = shrink
 
   /** Temporary addresses for private photos, asked for together and reused while valid. */
   async function sign(paths: string[]) {
-    const missing = [...new Set(paths)].filter((path) => (links.get(path)?.until ?? 0) < Date.now());
+    const missing = [...new Set(paths)].filter((path) => !links.get(path));
     if (missing.length) {
       const { data, error } = await client.storage.from('photos').createSignedUrls(missing, linkSeconds);
       if (error) throw new ServerError(error.message);
       const until = Date.now() + linkSeconds * 800;
-      for (const { path, signedUrl } of data) if (path && signedUrl) links.set(path, { url: signedUrl, until });
+      links.add(data.flatMap(({ path, signedUrl }) => path && signedUrl ? [[path, { url: signedUrl, until }]] : []));
     }
-    return (path: string) => links.get(path)?.url;
+    return (path: string) => links.get(path);
   }
 
   /** A label never changes under the same id. Without it the bottle is still drawn, only plainer. */
@@ -364,7 +364,7 @@ export function createServer(client: SupabaseClient, me: string, shrink = shrink
     activity: (after) => page('get_activity', { after }, toActivity),
     news: () => call<News>('get_news'),
     async seeActivity(until) { await call('see_activity', { until }); },
-    async block(person) { await call('block_person', { person }); },
+    async block(person) { await call('block_person', { person }); links.forget(person); },
     async unblock(person) { await call('unblock_person', { person }); },
     async blocked() { return (await call<RefRow[]>('get_blocked')).map((row) => toRef(row, () => undefined)); },
     async report(target, reason) {
@@ -439,7 +439,7 @@ async function connect() {
   const home = () => location.origin + location.pathname;
   return {
     as(person: string) {
-      if (server?.person !== person) server = { person, api: createServer(client, person) };
+      if (server?.person !== person) server = { person, api: createServer(client, person, shrinkImage, linksOf(person, localStorage, () => storedPerson() === person)) };
       return server.api;
     },
     /** Who is signed in, by id. Fails, instead of answering null, when an old session cannot be renewed for lack of connection. */
@@ -450,7 +450,10 @@ async function connect() {
     },
     /** Returns the function that stops listening. */
     onSignedIn(listener: (person: string | null) => void) {
-      const { data } = client.auth.onAuthStateChange((_event, session) => { setTimeout(() => listener(session?.user.id ?? null)); });
+      const { data } = client.auth.onAuthStateChange((_event, session) => {
+        forgetLinks(session?.user.id ?? null);
+        setTimeout(() => listener(session?.user.id ?? null));
+      });
       return () => data.subscription.unsubscribe();
     },
     /** Creates the account the first time. The email carries a code only if the project's templates include it. */
@@ -462,6 +465,7 @@ async function connect() {
       const { error } = await client.auth.signOut({ scope: 'local' });
       // Without connection the server is not told, but this device has forgotten the session, which is what matters.
       if (localStorage.getItem(storageKey) !== null) check({ error });
+      forgetLinks(null);
     },
   };
 }

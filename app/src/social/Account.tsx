@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { audienceLabels } from '../forms.tsx';
+import { hasLegal, LegalLinks } from '../legal.tsx';
 import { bottleName, displayDate, projectMemory } from '../model.ts';
 import type { BottleView, Memory, Sharing } from '../model.ts';
 import { BackLink, ConfirmDialog, Icon } from '../ui.tsx';
@@ -8,7 +9,9 @@ import type { PersonRef, SocialApi } from './api.ts';
 import type { AccountPart } from './context.ts';
 import { failure, useSession } from './context.ts';
 import { HandleTakenError } from './errors.ts';
-import { keepCopy, leavingKey, leavingNotes, removeLeft, sendDeletion } from './leaving.ts';
+import { keepSynced } from './keep.ts';
+import type { Sync } from './keep.ts';
+import { forgetNotes, keepCopy, leavingKey, leavingNotes, removeForgotten, removeLeft, sendDeletion } from './leaving.ts';
 import { goBack } from './nav.ts';
 import { Avatar, Empty, PageHead, Status } from './parts.tsx';
 import { refreshQueries, useQuery } from './query.ts';
@@ -54,63 +57,6 @@ const waitingFor = (target?: Base) => withGuest(async (guest): Promise<Waiting |
   }).sort((a, b) => b.memory.date.localeCompare(a.memory.date)) } : undefined;
 });
 
-/** Syncs on opening, after each change and on coming back to the app or to the connection. */
-function keepSynced(base: Base) {
-  let running: Promise<boolean> | undefined, again = false, missed = false, held = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let refresh: (() => Promise<void>) | undefined;
-  async function show() { if (refresh) await refresh(); else missed = true; }
-  async function run() {
-    try {
-      do {
-        again = false;
-        const sent = await base.pending();
-        const { changed } = await session.sync(base);
-        if (changed) await show();
-        else if (sent) refreshQueries();
-      } while (again);
-      return true;
-    } catch { return false; } // What is left stays noted for the next time.
-  }
-  /** Whether it could be done. */
-  function now(): Promise<boolean> {
-    if (held) return running ?? Promise.resolve(false);
-    if (running) again = true;
-    else running = run().finally(() => { running = undefined; });
-    return running;
-  }
-  function soon() {
-    clearTimeout(timer);
-    timer = setTimeout(now, 700);
-  }
-  function wake() {
-    if (document.visibilityState === 'hidden') return;
-    if (session.getState().status === 'offline') void session.start();
-    else soon();
-  }
-  const forget = base.onChange(soon);
-  window.addEventListener('online', wake);
-  document.addEventListener('visibilitychange', wake);
-  return {
-    now, show,
-    /** Nothing more is sent, and what was being sent has ended. */
-    async hold() { held = true; again = false; await running; },
-    resume() { held = false; },
-    watch(listener: () => Promise<void>) {
-      refresh = listener;
-      if (missed) { missed = false; void listener().catch(() => {}); }
-      return () => { if (refresh === listener) refresh = undefined; };
-    },
-    stop() {
-      forget();
-      clearTimeout(timer);
-      window.removeEventListener('online', wake);
-      document.removeEventListener('visibilitychange', wake);
-    },
-  };
-}
-type Sync = ReturnType<typeof keepSynced>;
-
 /** The network of the person on the screen. Their favourites go through their collection, like the rest of it. */
 function networkOf(base: Base): SocialApi {
   const ask = (name: string) => async (...values: unknown[]) => {
@@ -135,11 +81,12 @@ function networkOf(base: Base): SocialApi {
 
 const laterKey = (base: Base) => `bottlearium-later-${base.person}`;
 
-/** Finishes on this device what is left of deleted accounts. */
+/** Finishes on this device what is left of deleted accounts, and of who asked for it on signing out. */
 async function finishLeaving() {
   // Closed right after the server answered.
   if (leaving.deleted().includes(storedPerson() ?? '')) await session.signOut().catch(() => {});
-  await removeLeft(leaving);
+  await removeLeft(leaving).catch(() => {});
+  await removeForgotten(storedPerson());
 }
 
 /** Decides whose collection is open, if anybody's, and gives it to the app. */
@@ -178,7 +125,7 @@ export default function AccountGate({ children }: { children: (account: AccountP
       base = await openBase(who === 'guest' ? null : who);
       const waiting = base.person && !localStorage.getItem(laterKey(base)) ? await waitingFor(base) : undefined;
       if (!active) { base.close(); return; }
-      if (base.person) sync = keepSynced(base);
+      if (base.person) sync = keepSynced(base, session, refreshQueries);
       setOpened({ base, sync, waiting });
     }
     open().catch(() => { if (active) setFailed(true); });
@@ -198,7 +145,7 @@ export default function AccountGate({ children }: { children: (account: AccountP
   useEffect(() => {
     if (!opened?.sync || state.status !== 'signedIn' || asked) return;
     opened.sync.resume();
-    void opened.sync.now();
+    void opened.sync.fresh();
     refreshQueries();
   }, [opened?.sync, state.status, asked]);
 
@@ -283,6 +230,7 @@ function Login({ problem: first, onGuest }: { problem?: Problem; onGuest: () => 
     {problem && <p role="alert">{problem === 'offline' ? offlineText : 'No s’ha pogut entrar amb Google. Torna-ho a provar.'}</p>}
     <button type="button" className="login-button" disabled={busy} onClick={() => void enter()}><GoogleMark />Continua amb Google</button>
     {hasGuest && <button type="button" className="login-guest" onClick={onGuest}>Mostra les ampolles d’aquest dispositiu</button>}
+    {hasLegal && <small className="login-legal">Per a majors de 18 anys<br /><LegalLinks /></small>}
   </div></main>;
 }
 
@@ -330,6 +278,8 @@ function NewProfile() {
         <input required maxLength={30} value={typed ?? suggestHandle(name)} autoCapitalize="none" autoComplete="off" spellCheck={false}
           onChange={(event) => setTyped(event.target.value.replace(/^@/, ''))} />
         <output className={result}>{result === 'free' ? 'Disponible' : result === 'taken' ? 'Ocupat' : ''}</output></span></label>
+      {hasLegal && <><label className="agree"><input type="checkbox" required /> Tinc 18 anys o més i accepto les condicions</label>
+        <small className="legal-links"><LegalLinks aside /></small></>}
       {error && <p role="alert">{error}</p>}
       <button className="button primary wide" disabled={busy}>Obre el meu celler</button>
     </form>
@@ -399,35 +349,49 @@ function AccountPage({ base, sync }: { base: Base; sync: Sync }) {
   useEffect(() => {
     let active = true;
     const read = () => base.pending().then((count) => { if (active) setPending(count); }, () => {});
-    void sync.now().then(read);
+    void sync.fresh().then(read);
     waitingFor(base).then((found) => { if (active) setWaiting(Boolean(found)); }, () => {});
     const forget = base.onChange(() => void read());
     return () => { active = false; forget(); };
   }, [base, sync]);
 
-  async function leave() {
-    try { await session.signOut(); } catch { notify(failure); }
+  async function leave(forget: boolean) {
+    const person = base.person!, notes = forgetNotes();
+    try {
+      if (forget) { notes.add(person); localStorage.removeItem(laterKey(base)); }
+      await session.signOut();
+    } catch { notes.drop(person); notify(failure); }
   }
   async function askToLeave() {
     setBusy(true);
-    await sync.now();
-    const count = await base.pending().catch(() => 0);
-    setPending(count);
-    if (count) setLeaving(true); else await leave();
+    await sync.fresh();
+    // Without knowing it, nothing can be removed.
+    setPending(await base.pending().catch(() => undefined));
+    setLeaving(true);
     setBusy(false);
   }
   return <section className="narrow account">
     <PageHead title="Compte" back="#/perfil/edita" />
-    <p className="muted" role="status">{pending === undefined ? '' : pending ? pendingText(pending) : 'Tot està desat al teu compte.'}</p>
+    <p className="muted" role="status">{busy ? 'Comprovant que tot sigui al teu compte…' : pending === undefined ? '' : pending ? pendingText(pending) : 'Tot està desat al teu compte.'}</p>
     <ul>
       {waiting && <li><a href="#/perfil/porta">Porta les ampolles d’aquest dispositiu<Icon name="arrow" size={17} /></a></li>}
       <li><a href="#/perfil/bloquejades">Persones bloquejades<Icon name="arrow" size={17} /></a></li>
       <li><button type="button" disabled={busy} onClick={() => void askToLeave()}>Surt del compte</button></li>
       <li><a className="delete" href="#/perfil/elimina">Elimina el compte<Icon name="arrow" size={17} /></a></li>
     </ul>
-    {leaving && <ConfirmDialog label="Surt" question={`${pendingText(pending ?? 0)} ${pending === 1 ? 'Es quedarà' : 'Es quedaran'} en aquest dispositiu fins que hi tornis a entrar.`}
-      onConfirm={() => void leave()} onClose={() => setLeaving(false)} />}
+    {hasLegal && <p className="legal-links"><LegalLinks /></p>}
+    {leaving && <LeaveDialog pending={pending} onConfirm={(forget) => void leave(forget)} onClose={() => setLeaving(false)} />}
   </section>;
+}
+
+function LeaveDialog({ pending, onConfirm, onClose }: { pending?: number; onConfirm: (forget: boolean) => void; onClose: () => void }) {
+  const [forget, setForget] = useState(false);
+  return <ConfirmDialog label="Surt" onConfirm={() => onConfirm(forget)} onClose={onClose}
+    question={pending ? `${pendingText(pending)} ${pending === 1 ? 'Es quedarà' : 'Es quedaran'} en aquest dispositiu fins que hi tornis a entrar. Per no perdre res, ara la col·lecció no es pot esborrar d’aquí.`
+      : 'Vols sortir del compte?'}>
+    {pending === 0 && <label className="forget"><input type="checkbox" checked={forget} onChange={({ target }) => setForget(target.checked)} />
+      <span>Esborra també la col·lecció d’aquest dispositiu<small>Tot és al teu compte, però les fotos hi són amb menys qualitat.</small></span></label>}
+  </ConfirmDialog>;
 }
 const pendingText = (count: number) => count === 1 ? 'Hi ha 1 canvi que encara no és al compte.' : `Hi ha ${count} canvis que encara no són al compte.`;
 

@@ -1,3 +1,5 @@
+The full texts of the licences are in `/llicencies.txt` of the published site, made by `scripts/pages.mjs` on building.
+
 # Third-party components of the label reader
 
 The reader runs entirely in the browser. Everything is served from the app's own origin.

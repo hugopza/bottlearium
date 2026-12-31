@@ -1,19 +1,21 @@
 // What a deleted account leaves on the device: app/src/social/leaving.ts.
 import assert from 'node:assert/strict';
 import test, { after, before, beforeEach } from 'node:test';
-import { leavingNotes, removeLeft, sendDeletion } from '../../app/src/social/leaving.ts';
+import { forgetNotes, leavingNotes, removeForgotten, removeLeft, sendDeletion } from '../../app/src/social/leaving.ts';
 import { createSession } from '../../app/src/social/session.ts';
 import { saveMemoryAndPublication } from '../../app/src/storage.ts';
 import { bringTo, openBase } from '../../app/src/social/sync.ts';
 import { openDatabase } from './database.mjs';
 import { bottle, connect, image, memory } from './network.mjs';
 
-let d, notes, kept;
+let d, notes, kept, forget;
 before(async () => { d = await openDatabase(); });
 after(() => d.close());
 beforeEach(() => {
   kept = new Map();
-  notes = leavingNotes({ getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value), removeItem: (key) => kept.delete(key) });
+  const storage = { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value), removeItem: (key) => kept.delete(key) };
+  notes = leavingNotes(storage);
+  forget = forgetNotes(storage);
 });
 
 const stored = async () => (await indexedDB.databases()).map(({ name }) => name);
@@ -346,4 +348,58 @@ test('the copy has the labels behind, also without the photo that they were read
   const { bottles } = await use(null, ({ store }) => store.snapshot());
   const of = (name) => { const { bottle: it } = bottles.find(({ product }) => product.name === name); return [it.labels?.back?.id, it.appearance.backLabel?.id, it.backRead]; };
   assert.deepEqual([of('Alone'), of('Read'), of('Blank')], [[undefined, alone.id, undefined], [back.id, read.id, back.id], [blank.id, undefined, blank.id]]);
+});
+
+test('signing out can take the collection of that person off this device, and no other; signing in brings it back', async () => {
+  const { ada, ben, nobody } = await people('tidyada');
+  await sync(ada);
+  forget.add(ada);
+  await removeForgotten(null, forget);
+  const left = await stored();
+  for (const name of namesOf(ada)) assert.ok(!left.includes(name));
+  assert.deepEqual([await bottlesOf(ben), await bottlesOf(null), forget.all()], [[['Of Ben', true]], nobody, []]);
+  await sync(ada);
+  assert.deepEqual(await bottlesOf(ada), [['Of tidyada', true]]);
+});
+
+test('what is not in the account yet never goes, even if it was changed after asking', async () => {
+  const { ada, ben } = await people('lateada');
+  // Never uploaded.
+  forget.add(ben);
+  await sync(ada);
+  forget.add(ada);
+  // In another tab, before it closed.
+  await add(ada, 'Late');
+  await removeForgotten(null, forget);
+  assert.deepEqual([await bottlesOf(ada), await bottlesOf(ben)], [[['Late', true], ['Of lateada', true]], [['Of Ben', true]]]);
+  // Nor is it asked again on its own once it has gone up.
+  assert.deepEqual(forget.all(), []);
+  await sync(ada);
+  await removeForgotten(null, forget);
+  assert.equal((await bottlesOf(ada)).length, 2);
+});
+
+test('a photo that the server refused keeps the collection here too', async () => {
+  const ada = await d.person('refusedada');
+  await use(ada, (base) => base.store.saveBottle(bottle('Refused', { photo: image('broken') })));
+  await sync(ada);
+  forget.add(ada);
+  await removeForgotten(null, forget);
+  assert.deepEqual(await bottlesOf(ada), [['Refused', true]]);
+});
+
+test('whoever is back before it goes keeps it, and if another tab holds it, it goes later', async () => {
+  const ada = await d.person('backada');
+  await add(ada, 'Back');
+  await sync(ada);
+  forget.add(ada);
+  await removeForgotten(ada, forget);
+  assert.deepEqual([await bottlesOf(ada), forget.all()], [[['Back', true]], []]);
+  const tab = await new Promise((resolve) => { const opening = indexedDB.open(`bottlearium-${ada}`); opening.onsuccess = () => resolve(opening.result); });
+  forget.add(ada);
+  await removeForgotten(null, forget);
+  assert.deepEqual(forget.all(), [ada]);
+  tab.close();
+  await removeForgotten(null, forget);
+  assert.deepEqual([forget.all(), (await stored()).some((name) => name.includes(ada))], [[], false]);
 });

@@ -111,8 +111,8 @@ export function usePhotoUpload(apply: (photos: Photo[]) => void) {
   return { preparing, photoError, upload };
 }
 
-export function ConfirmDialog({ label, question, onConfirm, onClose }: {
-  label: string; question: string; onConfirm: () => void; onClose: () => void;
+export function ConfirmDialog({ label, question, onConfirm, onClose, children }: {
+  label: string; question: string; onConfirm: () => void; onClose: () => void; children?: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const description = useId();
@@ -126,6 +126,7 @@ export function ConfirmDialog({ label, question, onConfirm, onClose }: {
   return <dialog className="confirm-dialog" ref={dialog} aria-label={label} aria-describedby={description} onClose={onClose}>
     <form onSubmit={confirm}>
       <p id={description}>{question}</p>
+      {children}
       <div className="actions">
         <button type="button" autoFocus className="button secondary" onClick={() => dialog.current?.close()}>Cancel·la</button>
         <button className="button danger" type="submit">{label}</button>

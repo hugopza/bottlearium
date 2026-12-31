@@ -1,0 +1,45 @@
+onnxruntime-web, onnxruntime-common (MIT), https://github.com/microsoft/onnxruntime
+The parts of others that it includes: https://github.com/microsoft/onnxruntime/blob/main/ThirdPartyNotices.txt
+
+MIT License
+
+Copyright (c) Microsoft Corporation
+
+{{MIT}}
+
+----------------------------------------------------------------------
+
+rembg, for its conversion of the U2-Net model (MIT), https://github.com/danielgatis/rembg
+
+MIT License
+
+Copyright (c) 2020 Daniel Gatis
+
+{{MIT}}
+
+----------------------------------------------------------------------
+
+murmurhash-js (MIT), https://github.com/mikolalysenko/murmurhash-js
+
+MIT License
+
+Copyright (c) 2011 Gary Court
+
+{{MIT}}
+
+----------------------------------------------------------------------
+
+guid-typescript (ISC), https://github.com/NicolasDeveloper/guid-typescript
+Published without the text of its licence. Author: nicolas.
+
+----------------------------------------------------------------------
+
+Models, under the Apache License 2.0. Its text is above, with flatbuffers.
+
+PP-OCRv5_mobile_det and latin_PP-OCRv5_mobile_rec, by PaddlePaddle, https://huggingface.co/PaddlePaddle
+U2-Net, small version (u2netp), by Xuebin Qin and others, https://github.com/xuebinqin/U-2-Net
+
+----------------------------------------------------------------------
+
+Maps: © OpenMapTiles, © OpenStreetMap contributors (ODbL), https://www.openstreetmap.org/copyright
+Textures and photos of the examples: Poly Haven (CC0), https://polyhaven.com

@@ -55,6 +55,10 @@ const removeDatabase = (name: string) => new Promise<boolean>((resolve) => {
   removing.onerror = removing.onblocked = () => resolve(false);
 });
 
+// Pictures drawn from the labels are kept together for everybody, and are drawn again when needed.
+const removeCollection = async (person: string) =>
+  (await Promise.all([`bottlearium-${person}`, `bottlearium-${person}-sync`, 'bottlearium-pictures'].map(removeDatabase))).every(Boolean);
+
 /** What another tab changed after the copy was made. */
 async function keepRest(person: string) {
   const guest = await openBase(null);
@@ -72,8 +76,27 @@ export async function removeLeft(notes = leavingNotes()) {
       // Only once: what is deleted from the copy afterwards must not return.
       notes.note(person, 'deleted', false);
     }
-    // Pictures drawn from the labels are kept together for everybody, and are drawn again when needed.
-    const gone = await Promise.all([`bottlearium-${person}`, `bottlearium-${person}-sync`, 'bottlearium-pictures'].map(removeDatabase));
-    if (gone.every(Boolean)) notes.drop(person);
+    if (await removeCollection(person)) notes.drop(person);
+  }
+}
+
+const forgetKey = 'bottlearium-forget';
+/** Who signed out asking for their collection to go from this device. Their account is as it was. */
+export function forgetNotes(storage: Kept = localStorage) {
+  const all = (): string[] => { try { return (JSON.parse(storage.getItem(forgetKey) ?? '[]') as string[]).filter(isId); } catch { return []; } };
+  const save = (people: string[]) => { if (people.length) storage.setItem(forgetKey, JSON.stringify(people)); else storage.removeItem(forgetKey); };
+  return { all, add(person: string) { save([...new Set([...all(), person])]); }, drop(person: string) { save(all().filter((other) => other !== person)); } };
+}
+
+/** Like removeLeft, the next time that the app opens. If anything is not in the account by then, or they are back, it stays. */
+export async function removeForgotten(signedIn: string | null, notes = forgetNotes()) {
+  for (const person of notes.all()) {
+    if (person !== signedIn) {
+      const base = await openBase(person);
+      let count;
+      try { count = await base.pending(); } finally { base.close(); }
+      if (!count && !await removeCollection(person)) continue;
+    }
+    notes.drop(person);
   }
 }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';
 import { projectMemory } from '../../app/src/model.ts';
 import { HandleTakenError } from '../../app/src/social/errors.ts';
+import { linksOf } from '../../app/src/social/links.ts';
 import { openBase } from '../../app/src/social/sync.ts';
 import { saveMemoryAndPublication } from '../../app/src/storage.ts';
 import { openDatabase } from './database.mjs';
@@ -145,4 +146,30 @@ test('a post says where in parts, exactly as the app does without a server', asy
     const { location, where } = projectMemory(note, precision);
     assert.deepEqual([post.location, post.where], [location, where], precision);
   }
+});
+
+test('opening the app again signs nothing that is still good, and a block or a withdrawal leaves nothing to look at', async () => {
+  const [ada, ben] = [await d.person('linkada'), await d.person('linkben')], kept = new Map();
+  const storage = { get length() { return kept.size; }, key: (index) => [...kept.keys()][index], getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value), removeItem: (key) => kept.delete(key) };
+  const state = {}, signed = [];
+  state.before = (path) => { if (path.includes('/object/sign/')) signed.push(path); };
+  const open = () => connectTo(d, ben, state, ben, linksOf(ben, storage)), a = connect(ada), wine = bottle('Links');
+  await a.social.updateMe({ avatar: new Blob(['x']) });
+  const note = memory(wine.bottle.id, { photos: [image()] });
+  await upload(a, [wine], [note], { audience: 'public', precision: 'none' });
+  await open().social.follow(ada);
+  const [first] = (await open().social.feed()).items;
+  assert.equal(first.photos.length, 1);
+  const before = signed.length;
+  const [again] = (await open().social.feed()).items;
+  assert.deepEqual([again.photos, again.author.avatar, signed.length], [first.photos, first.author.avatar, before]);
+  await open().social.block(ada);
+  assert.doesNotMatch(kept.get(`bottlearium-links-${ben}`), new RegExp(ada));
+  assert.deepEqual((await open().social.feed()).items, []);
+  await open().social.unblock(ada);
+  await open().social.follow(ada);
+  await open().social.feed();
+  // On the other side of a block, the addresses are still kept, but nothing says that there is a photo.
+  await a.social.block(ben);
+  assert.deepEqual([(await open().social.feed()).items, await open().social.person('linkada'), await open().social.post(first.id)], [[], undefined, undefined]);
 });

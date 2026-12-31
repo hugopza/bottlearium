@@ -199,6 +199,9 @@ export function createSession(device: Device) {
     /** Brings a collection and its account together (see sync.ts). On opening, after each change, and on recovering the connection. */
     sync: (base: Base, onProgress?: (done: number, total: number) => void) => attempt((account) => base.sync(account.as(base.person ?? '').own, onProgress)),
 
+    /** Deletes from the server the files of photos that were removed. */
+    tidy: (base: Base) => attempt((account) => account.as(base.person ?? '').removeUnusedFiles()),
+
     /** Before deleting the account with a copy: brings all of it here. Returns the photos that have no place in the collection. */
     async bringAll(base: Base) {
       return attempt(async (account) => {
