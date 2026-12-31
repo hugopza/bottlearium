@@ -117,7 +117,7 @@ create table public.bottles (
   category text check (category in ('red', 'white', 'sparkling', 'whisky', 'rum', 'gin', 'tequila', 'vodka', 'brandy', 'beer', 'other')),
   origin text check (char_length(origin) <= 100),
   shape text check (shape in ('bordeaux', 'burgundy', 'sparkling', 'round', 'square')),
-  added_on date not null default current_date,
+  added_on date not null default current_date check (added_on between '1000-01-01' and '9999-12-31'),
   appearance jsonb check (private.is_appearance(appearance)),
   revision integer not null default 1,
   -- Sent by the device with each save, so that it recognises its own when the answer is lost.
@@ -168,7 +168,7 @@ create table public.memories (
   bottle_id uuid not null,
   title text not null default '' check (char_length(title) <= 120),
   comment text not null default '' check (char_length(comment) <= 2000),
-  date date not null,
+  date date not null check (date between '1000-01-01' and '9999-12-31'),
   region text not null default '' check (char_length(region) <= 100),
   exact text not null default '' check (char_length(exact) <= 160),
   -- The point chosen on the map, as private as `exact`.
@@ -210,7 +210,7 @@ create table public.posts (
   exact text,
   lat double precision,
   lon double precision,
-  date date not null,
+  date date not null check (date between '1000-01-01' and '9999-12-31'),
   rating integer,
   photo_ids uuid[] not null,
   published_at timestamptz not null default now(),

@@ -8,10 +8,10 @@ Postgres, Auth and Storage on Supabase. The app works without it: with no keys, 
 ## Set it up
 
 1. Create a project at [supabase.com](https://supabase.com) on the Free plan. Choose a region near the users. Keep the database password.
-2. Apply the files in `migrations/`, in order: paste each one into **SQL Editor** and run it. Or, from this repository: `npx supabase login`, `npx supabase link`, `npx supabase db push`.
-3. **Settings > API**: only `public` should be exposed. Never expose `private`.
+2. Apply the files in `migrations/`, in order. In **SQL Editor**, paste them all at once between `begin;` and `commit;`, so that a failure leaves nothing halfway. Or, from this repository: `npx supabase login`, `npx supabase link`, `npx supabase db push`.
+3. **Settings > API**: only `public` should be exposed. Never expose `private`. In **Realtime > Settings**, turn off public access: nothing uses it, and it is open to anybody with the public key.
 4. **Authentication > URL Configuration**: set the Site URL to the production address, and add it to Redirect URLs together with `http://localhost:5173/**`.
-5. **Authentication**: leave anonymous sign-ins off.
+5. **Authentication**: leave anonymous sign-ins off, and the **Email** provider too if only Google is used. While it is on, anybody can create accounts with a password by calling the API, although the app has no such screen.
 6. Turn on at least one way in (below).
 7. In Vercel, add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (the publishable key) and deploy again. Never add a secret or `service_role` key: every `VITE_` value is public.
 8. In `app/vercel.json`, allow that one project in the `Content-Security-Policy`, or the browser blocks every call to it (see below). Do it in the same deployment as step 7.
@@ -73,10 +73,11 @@ With no backups, export the database now and then, and tell people that the copy
 - A memory is private. Sharing it creates a separate post, written only by the database, with the place already reduced to the chosen precision: nothing, the zone, or the zone with the name and the point on the map. The post has no trace of the rest, so no call nor reading the table can give it away. Reducing it later clears the post at once.
 - The picture of the map kept with a memory is centred on the point, so it never leaves the device that made it. On another one the place is shown without it.
 - A private profile shows its name, handle, picture and counts; the rest is for accepted followers. New profiles are private.
-- A block hides each person from the other, ends their follows and removes the comments and likes each left on the other's posts. Unblocking brings nothing back.
+- A block hides each person from the other, ends their follows and removes the comments and likes each left on the other's posts. Unblocking brings nothing back. Blocking somebody who had already blocked you works, but it is not shown until they unblock, as it would reveal it.
 - Every call, without exception, names the person it is for, and is refused if somebody else is signed in by then. A bottle or a memory is also saved with the revision it was based on, so a late request can never share again what was withdrawn, reduced or deleted.
 - Whoever can see a bottle sees its drawn appearance and flattened labels, front and back. Its original photos (whole, front label, back label) are for the owner only. A photo that has ever been one is left out of posts for good, even if a memory includes it, it is removed, or the bottle changes or goes. The app notes which ones they are before any text.
-- Per account: 60 comments an hour, 30 reports a day (one of each thing), 3,000 files.
+- Per account: 60 comments an hour, 30 reports a day (one of each thing), 3,000 files and 300 MB, 3,000 bottles and 5,000 memories. Uploads sent at the same instant can go slightly over, as Storage checks before it writes.
+- Nothing is open by default: a later migration has to grant by name each table and function that the app uses.
 - Deleting the account deletes its files and then every row about it, including reports.
 
 ## Collections and devices
@@ -112,4 +113,4 @@ The local tests prove the tables, the rules and the calls. They imitate Auth, St
 - Two requests at the same instant: following while being blocked, uploading while deleting the account. Row locks order them, but the local database runs one thing at a time. Storage also writes the file outside the database, so a file could remain after deleting an account; nobody can open it. To find them: `select name from storage.objects o where not exists (select from public.profiles p where starts_with(o.name, p.id || '/'))`, and delete them from the dashboard.
 - Shrinking photos in Safari, speed with many people, and traffic used by labels.
 
-A photo address already handed out keeps working for up to an hour after a block or after the post is withdrawn.
+A photo address already handed out keeps working after a block or after the post is withdrawn: an hour for those the app asks for. Whoever can see a photo can ask Storage for a longer one, just as they can keep a copy.

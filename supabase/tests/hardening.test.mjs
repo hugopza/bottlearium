@@ -109,6 +109,18 @@ test('blocking back whoever blocked them tells nobody anything, and the list of 
   assert.equal((await d.call(hidden, 'get_person', { handle: 'curious' })).handle, 'curious');
 });
 
+test('a date is one of four figures, by any route', async () => {
+  const id = await d.person('timeless'), bottle = uuid();
+  const save = (added_on, key = uuid()) => d.call(id, 'save_bottle', { bottle: { id: key, name: `Clos ${added_on}`, added_on } });
+  const remember = (date) => d.call(id, 'save_memory', { memory: { id: uuid(), bottle_id: bottle, title: '', comment: '', region: '', exact: '', date, audience: 'public', precision: 'none' } });
+  await save('2025-01-01', bottle);
+  for (const date of ['infinity', '-infinity', '10000-01-01', '0999-12-31', '2025-01-01 BC']) {
+    for (const work of [() => save(date), () => remember(date), () => d.rows(id, 'insert into bottles (id, name, added_on) values ($1, gen_random_uuid()::text, $2::text::date)', [uuid(), date]),
+      () => d.rows(id, 'insert into memories (id, bottle_id, date) values ($1, $2, $3::text::date)', [uuid(), bottle, date])]) await assert.rejects(work(), { code: '23514' }, date);
+  }
+  for (const date of ['1000-01-01', '9999-12-31']) { await save(date); await remember(date); }
+});
+
 /** How many times each function ran for one call. */
 async function countCalls(id, sql) {
   await d.db.exec(`set track_functions = 'all'`);
