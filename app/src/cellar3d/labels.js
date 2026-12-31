@@ -20,6 +20,22 @@ function dot(c, x, y, r) { c.beginPath(); c.arc(x, y, r, 0, 7); c.fill() }
 function leaf(c, x, y) { c.beginPath(); c.ellipse(x, y - 4, 3, 5.5, .5, 0, 7); c.stroke() }
 function tree(c, x, y, r) { p(c, x, y, x, y - r); for (let i = 0; i < 26; i++) { const a = i * 2.4, q = r * .62 * Math.sqrt(i / 26); dot(c, x + Math.cos(a) * q, y - r * 1.25 + Math.sin(a) * q * .8, r * .1) } }
 
+// A label may come from somebody else, and a tiny file can open into gigabytes and close the page. Every label is a small JPEG: nothing else is opened.
+const MOST = 2048
+export async function openLabel(blob, options) {
+  if (!isLabel(new DataView(await blob.arrayBuffer()))) throw new Error('not a label')
+  return createImageBitmap(blob, options)
+}
+export function isLabel(bytes) {
+  if (bytes.byteLength < 4 || bytes.getUint16(0) !== 0xffd8) return false
+  for (let at = 2; at + 9 <= bytes.byteLength; at += 2 + bytes.getUint16(at + 2)) {
+    const marker = bytes.getUint16(at)
+    if (marker >= 0xffc0 && marker <= 0xffcf && ![0xffc4, 0xffc8, 0xffcc].includes(marker)) return Math.max(bytes.getUint16(at + 5), bytes.getUint16(at + 7)) <= MOST   // the frame header has the size
+    if (marker < 0xffc0 || marker === 0xffda) return false
+  }
+  return false
+}
+
 // Drawn in millimetres, so nothing is stretched once it wraps the bottle. behind: the label of the back, only ever a real one.
 export function drawLabel(c, b, x, y, S, image, T = S, behind = false) {
   const l = look(b), f = l.f, { label, span, outline } = behind ? l.back : { label: f.label, span: f.span, outline: l.outline }, w = f.square > 2 ? 72 : span * f.r * 1000, h = (label[1] - label[0]) * 1000

@@ -129,6 +129,8 @@ export function localDate() {
   return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 }
 
+/** What is not a date, for example with a year of five digits, is shown as it is: formatting it would throw and leave the page blank. */
 export function displayDate(value: string) {
-  return new Intl.DateTimeFormat('ca', { dateStyle: 'long' }).format(new Date(`${value.slice(0, 10)}T12:00:00`));
+  const date = new Date(`${value.slice(0, 10)}T12:00:00`);
+  return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat('ca', { dateStyle: 'long' }).format(date);
 }

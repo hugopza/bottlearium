@@ -381,7 +381,7 @@ function MemoryFields({ record, bottleLabel, busy, compact }: {
   </fieldset>;
   const details = <>
     <div className="fields">
-      <label>Data <input type="date" required value={memory.date}
+      <label>Data <input type="date" required max="9999-12-31" value={memory.date}
         onChange={(event) => setMemory({ ...memory, date: event.target.value })} /></label>
       <label>Valoració (opcional) <select value={memory.rating ?? ''}
         onChange={(event) => setMemory({ ...memory, rating: Number(event.target.value) || undefined })}>

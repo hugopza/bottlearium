@@ -1,4 +1,4 @@
-import { drawLabel } from './labels.js'
+import { drawLabel, openLabel } from './labels.js'
 import { look } from './look.js'
 import { frame, TILT } from './portraits.js'
 import { radiusAt } from './shapes.js'
@@ -178,7 +178,7 @@ export async function createPortraitist(canvas, gl) {
   return {
     async draw(bottle, scale = SCALE) {
       const l = look(bottle), { f } = l, { width, top, bottom } = frame(f), w = canvas.width = Math.round(width * scale), h = canvas.height = Math.round((top - bottom) * scale)
-      const image = l.image && await createImageBitmap(l.image).catch(() => undefined), c = document.createElement('canvas'); c.width = c.height = 1024
+      const image = l.image && await openLabel(l.image).catch(() => undefined), c = document.createElement('canvas'); c.width = c.height = 1024
       drawLabel(c.getContext('2d', { willReadFrequently: true }), bottle, 0, 0, 1024, image); image?.close()
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, paper); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, c); gl.generateMipmap(gl.TEXTURE_2D); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); c.width = c.height = 0

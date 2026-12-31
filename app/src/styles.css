@@ -45,15 +45,15 @@ small { font-size: .82rem; line-height: 1.35; color: var(--muted); }
 .wordmark { display: flex; align-items: center; min-height: 44px; }
 .plain-button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ink); flex: none; }
 .plain-button:active { opacity: .5; }
-/* No bar: the page fades out under four quiet icons. */
+/* An island: the page goes on behind it. */
 .site-nav {
-  position: fixed; z-index: 4; bottom: 0; left: 0; right: 0; pointer-events: none;
-  padding: 22px 0 env(safe-area-inset-bottom); background: linear-gradient(#f8f6f000, #f8f6f0 46%);
+  position: fixed; z-index: 4; bottom: max(14px, env(safe-area-inset-bottom) - 10px); left: 0; right: 0; width: min(100% - 40px, 340px); margin: auto;
+  border-radius: 30px; background: #fffdf8c7; box-shadow: 0 0 0 .5px #20302a24, 0 8px 28px #20302a2e; -webkit-backdrop-filter: blur(22px) saturate(1.7); backdrop-filter: blur(22px) saturate(1.7);
 }
-.nav-inner { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding-inline: max(6px, env(safe-area-inset-left)) max(6px, env(safe-area-inset-right)); }
-.site-nav a { display: grid; place-items: center; min-height: 56px; color: #858a7e; pointer-events: auto; transition: color .2s; }
+.nav-inner { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 5px; }
+.site-nav a { display: grid; place-items: center; min-height: 50px; border-radius: 25px; color: #62685c; transition: color .2s, background .2s; }
 .site-nav a:focus-visible { outline-offset: -4px; }
-.site-nav a[aria-current] { color: var(--ink); }
+.site-nav a[aria-current] { color: var(--green); background: #20483917; }
 .site-nav a[aria-current] path { stroke-width: 2; }
 .site-nav a:active { opacity: .5; }
 .main {
@@ -283,8 +283,8 @@ dialog .actions { margin-top: 18px; margin-bottom: 0 !important; justify-content
 @media (min-width: 740px) {
   .site-header { height: 74px; }
   .header-inner { height: 74px; }
-  .site-nav { position: absolute; top: env(safe-area-inset-top); bottom: auto; left: 50%; right: auto; width: 360px; padding: 0; background: none; transform: translateX(-50%); }
-  .site-nav a { min-height: 74px; }
+  .site-nav { position: absolute; top: env(safe-area-inset-top); bottom: auto; left: 50%; right: auto; width: 360px; margin: 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; transform: translateX(-50%); }
+  .nav-inner { padding: 12px 0; }
   .main { padding-top: 22px; padding-bottom: 60px; }
   .bottle-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 40px; }
   .bottle-list li:nth-child(2) { border-top: 0; }
