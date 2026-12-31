@@ -1,6 +1,7 @@
 // What an ordinary account with the public key could try against the project itself, and what it costs to serve many people.
 import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';
+import { categories } from '../../app/src/model.ts';
 import { openDatabase, openPlatform, readMigrations } from './database.mjs';
 
 let d;
@@ -210,4 +211,11 @@ test('everything can be pasted at once by the role of the dashboard, and a failu
     await db.exec('reset role');
     assert.equal((await db.query('select from auth.users')).rows.length, 0);
   } finally { await db.close(); }
+});
+
+test('every category of the app can be saved, and nothing else', async () => {
+  const id = await d.person('categories');
+  const save = (category) => d.rows(id, 'insert into bottles (id, name, category) values (gen_random_uuid(), $1::text, $1::text)', [category]);
+  for (const category of Object.keys(categories)) await save(category);
+  await assert.rejects(save('water'), /bottles_category_check/);
 });

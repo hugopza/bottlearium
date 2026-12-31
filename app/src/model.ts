@@ -1,7 +1,7 @@
 import { publicPlace } from './place/place.ts';
 import type { Point, PublicPlace } from './place/place.ts';
 
-export type Category = 'red' | 'white' | 'sparkling' | 'whisky' | 'rum' | 'gin' | 'tequila' | 'vodka' | 'brandy' | 'beer' | 'other';
+export type Category = 'red' | 'white' | 'sparkling' | 'sweet' | 'whisky' | 'rum' | 'gin' | 'tequila' | 'vodka' | 'brandy' | 'beer' | 'other';
 export type GeometryFamily = { id: string; shape: 'bordeaux' | 'burgundy' | 'sparkling' | 'round' | 'square' };
 export type Product = { id: string; name: string; producer?: string; category?: Category; origin?: string };
 export type Edition = { id: string; productId: string; name?: string; vintage?: string };
@@ -72,7 +72,7 @@ export type PublicationChange = { token: string; sharing: Sharing | null };
 export type MemoryEntry = Memory & { pending?: PublicationChange };
 
 export const categories: Record<Category, string> = {
-  red: 'Vi negre', white: 'Vi blanc', sparkling: 'Escumós', whisky: 'Whisky', rum: 'Rom',
+  red: 'Vi negre', white: 'Vi blanc', sparkling: 'Escumós', sweet: 'Vi dolç', whisky: 'Whisky', rum: 'Rom',
   gin: 'Ginebra', tequila: 'Tequila', vodka: 'Vodka', brandy: 'Brandi', beer: 'Cervesa', other: 'Altres',
 };
 
