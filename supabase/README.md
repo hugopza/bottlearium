@@ -14,7 +14,17 @@ Postgres, Auth and Storage on Supabase. The app works without it: with no keys, 
 5. **Authentication**: leave anonymous sign-ins off.
 6. Turn on at least one way in (below).
 7. In Vercel, add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (the publishable key) and deploy again. Never add a secret or `service_role` key: every `VITE_` value is public.
-8. Check **Advisors > Security**, then repeat the checks under "Only on the real project" with two accounts.
+8. In `app/vercel.json`, allow that one project in the `Content-Security-Policy`, or the browser blocks every call to it (see below). Do it in the same deployment as step 7.
+9. Check **Advisors > Security**, then repeat the checks under "Only on the real project" with two accounts.
+
+### Letting the app reach the project
+
+`vercel.json` cannot read environment variables, so the address goes in by hand. Add the exact origin of `VITE_SUPABASE_URL`, without a path, at the end of two directives of the `Content-Security-Policy`, and nothing else:
+
+- `connect-src`: the calls, signing in, and the files that go up and down.
+- `img-src`: the photos of posts and profiles.
+
+Write the whole host of this project, never `https://*.supabase.co`: anybody can open a project there, so a wildcard would let injected code send what it reads to one of theirs. The address is no secret, as the published app already contains it. No `wss:` is needed, because nothing uses Realtime, nor any address of Google, because signing in leaves the page. With a custom domain or another project, replace it instead of adding one more.
 
 ## Ways in
 
@@ -60,7 +70,8 @@ With no backups, export the database now and then, and tell people that the copy
 ## Privacy rules
 
 - Visitors who are not signed in can read nothing.
-- A memory is private. Sharing it creates a separate post, written only by the database, with the place already reduced to the chosen precision.
+- A memory is private. Sharing it creates a separate post, written only by the database, with the place already reduced to the chosen precision: nothing, the zone, or the zone with the name and the point on the map. The post has no trace of the rest, so no call nor reading the table can give it away. Reducing it later clears the post at once.
+- The picture of the map kept with a memory is centred on the point, so it never leaves the device that made it. On another one the place is shown without it.
 - A private profile shows its name, handle, picture and counts; the rest is for accepted followers. New profiles are private.
 - A block hides each person from the other, ends their follows and removes the comments and likes each left on the other's posts. Unblocking brings nothing back.
 - Every call, without exception, names the person it is for, and is refused if somebody else is signed in by then. A bottle or a memory is also saved with the revision it was based on, so a late request can never share again what was withdrawn, reduced or deleted.

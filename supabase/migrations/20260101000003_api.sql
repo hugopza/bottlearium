@@ -62,7 +62,8 @@ create function private.post_json(post uuid) returns jsonb
 language sql stable set search_path = ''
 as $$
   select jsonb_build_object('id', p.id, 'author', private.person_ref(p.author_id), 'bottle', private.bottle_json(b),
-    'title', p.title, 'comment', p.comment, 'location', p.location, 'date', p.date, 'rating', p.rating,
+    'title', p.title, 'comment', p.comment, 'location', p.location,
+    'region', p.region, 'exact', p.exact, 'lat', p.lat, 'lon', p.lon, 'date', p.date, 'rating', p.rating,
     'photoIds', p.photo_ids, 'publishedAt', p.published_at,
     'likes', private.like_count(p.id),
     'liked', exists (select from public.likes where post_id = p.id and user_id = auth.uid()),
@@ -458,12 +459,12 @@ begin
   perform from public.profiles where id = auth.uid() for update;
   select m.revision into current from public.memories m where m.owner_id = auth.uid() and m.id = given.id;
   if current is distinct from given.revision or private.is_removed(given.id) then raise exception 'stale'; end if;
-  insert into public.memories (id, bottle_id, title, comment, date, region, exact, rating, audience, precision, change)
-  values (given.id, given.bottle_id, given.title, given.comment, given.date, given.region, given.exact, given.rating,
+  insert into public.memories (id, bottle_id, title, comment, date, region, exact, lat, lon, rating, audience, precision, change)
+  values (given.id, given.bottle_id, given.title, given.comment, given.date, given.region, given.exact, given.lat, given.lon, given.rating,
     given.audience, given.precision, given.change)
   on conflict (owner_id, id) do update set
     bottle_id = excluded.bottle_id, title = excluded.title, comment = excluded.comment, date = excluded.date,
-    region = excluded.region, exact = excluded.exact, rating = excluded.rating,
+    region = excluded.region, exact = excluded.exact, lat = excluded.lat, lon = excluded.lon, rating = excluded.rating,
     audience = excluded.audience, precision = excluded.precision, change = excluded.change
   returning revision into current;
   return jsonb_build_object('id', given.id, 'revision', current);
@@ -555,7 +556,7 @@ as $$
       from public.bottles b
       where b.owner_id = p.id),
     'memories', (select coalesce(jsonb_agg(jsonb_build_object('id', m.id, 'bottle_id', m.bottle_id, 'title', m.title,
-        'comment', m.comment, 'date', m.date, 'region', m.region, 'exact', m.exact, 'rating', m.rating,
+        'comment', m.comment, 'date', m.date, 'region', m.region, 'exact', m.exact, 'lat', m.lat, 'lon', m.lon, 'rating', m.rating,
         'audience', m.audience, 'precision', m.precision, 'revision', m.revision, 'change', m.change,
         'shared_revision', m.shared_revision, 'published_at', d.published_at)
         order by m.date, m.id), '[]')

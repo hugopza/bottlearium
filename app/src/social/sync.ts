@@ -1,7 +1,8 @@
 import { bottleMatch } from '../model.ts';
-import type { Appearance, Bottle, BottleView, GeometryFamily, Memory, Photo, Sharing } from '../model.ts';
+import type { Appearance, Bottle, BottleView, GeometryFamily, Memory, Photo, Place, Sharing } from '../model.ts';
+import { samePoint } from '../place/place.ts';
 import { DuplicateBottleError, openCollection, samePictures, saveMemoryAndPublication } from '../storage.ts';
-import { cleanAppearance, isId, labelSides, ServerError } from './supabase.ts';
+import { cleanAppearance, isId, labelSides, pointOf, ServerError } from './supabase.ts';
 import type { OwnBottle, OwnMemory, PhotoKind, PhotoRow, Server } from './supabase.ts';
 
 // Each person has a collection of their own on this device, and so has nobody. What is written without anybody signed in stays in
@@ -89,9 +90,14 @@ function bottleRow({ bottle, product, edition, variant, geometry }: BottleView):
 function memoryRow(memory: Memory, sharing: Sharing | null): OwnMemory {
   return {
     id: memory.id, bottle_id: memory.bottleId, title: memory.title, comment: memory.comment, date: memory.date, region: memory.place.region,
-    exact: memory.place.exact, rating: memory.rating ?? null, audience: sharing?.audience ?? null, precision: sharing?.precision ?? null,
+    exact: memory.place.exact, lat: memory.place.point?.lat ?? null, lon: memory.place.point?.lon ?? null, rating: memory.rating ?? null, audience: sharing?.audience ?? null, precision: sharing?.precision ?? null,
     revision: null, change: null,
   };
+}
+/** The picture of the map never travels: the one that is here stays while the point is the same. */
+function withPicture(place: Place, current?: Place): Place {
+  const picture = place.picture ?? (samePoint(place.point, current?.point) ? current?.picture : undefined);
+  return picture ? { ...place, picture } : place;
 }
 /** The text of the server over what is here. The images stay as they are. */
 function bottleView(row: OwnBottle, current?: BottleView): BottleView {
@@ -386,10 +392,10 @@ export async function openBase(person: string | null, name = person ? `bottleari
       const state = await readState();
       if ('bottle_id' in row) {
         if (!state.bottles.has(row.bottle_id)) return;
-        const { audience, precision } = row;
+        const { audience, precision } = row, current = state.memories.get(row.id), point = pointOf(row);
         await putMemory({
           id: row.id, bottleId: row.bottle_id, title: row.title, comment: row.comment, date: row.date,
-          place: { region: row.region, exact: row.exact }, rating: row.rating ?? undefined, photos: state.memories.get(row.id)?.photos ?? [],
+          place: withPicture({ region: row.region, exact: row.exact, ...(point && { point }) }, current?.place), rating: row.rating ?? undefined, photos: current?.photos ?? [],
         }, audience && precision ? { audience, precision } : null, row.published_at);
       } else await putBottle(bottleView(row, state.bottles.get(row.id)));
       await putEntry({ id: row.id, revision: row.revision! });
@@ -700,7 +706,7 @@ export const bringTo = (target: Base, source: Base, publish: string[]) => bringi
     const copy = there(memory.id) ?? crypto.randomUUID(), old = to.memories.get(copy);
     if (!old) await note(memory.id, copy, mark, false);
     const sharing = old ? to.sharing.get(copy) : publish.includes(memory.id) ? from.sharing.get(memory.id) : null;
-    await saveMemoryAndPublication(target.store, { ...memory, id: copy, bottleId: old?.bottleId ?? there(memory.bottleId)! }, sharing ?? null);
+    await saveMemoryAndPublication(target.store, { ...memory, id: copy, bottleId: old?.bottleId ?? there(memory.bottleId)!, place: withPicture(memory.place, old?.place) }, sharing ?? null);
     const gone = old?.photos.flatMap(({ id }) => memory.photos.some((photo) => photo.id === id) ? [] : [id]) ?? [];
     if (gone.length) await target.removePhotos(copy, gone);
     await note(memory.id, copy, mark);
@@ -711,7 +717,8 @@ export const bringTo = (target: Base, source: Base, publish: string[]) => bringi
 type Elsewhere = Awaited<ReturnType<Base['photosElsewhere']>>;
 const fieldsOf = (view: BottleView) => { const { id: _, added_on: __, appearance: ___, revision: ____, change: _____, ...fields } = bottleRow(view); return Object.entries(fields); };
 const known = <T extends object>(value: T) => Object.fromEntries(Object.entries(value).filter(([, part]) => part !== undefined)) as T;
-const textOf = (memory: Memory) => JSON.stringify([memory.title, memory.comment, memory.date, memory.place.region, memory.place.exact, memory.rating ?? null]);
+const textOf = (memory: Memory) => JSON.stringify([memory.title, memory.comment, memory.date, memory.place.region, memory.place.exact,
+  memory.place.point?.lat ?? null, memory.place.point?.lon ?? null, memory.rating ?? null]);
 
 /**
  * Before the account of `source` is deleted: everything in it ends up in `target`, privately. Unlike bringTo, it does not matter
@@ -798,10 +805,11 @@ export const keepAll = (target: Base, source: Base, elsewhere: Elsewhere = []) =
     const bottleId = placed.get(memory.bottleId)!, copy = to.memories.get(copyOf(id) ?? '');
     const has = (other?: Memory) => other !== undefined && textOf(other) === textOf(memory) && memory.photos.every((photo) => other.photos.some((its) => its.id === photo.id));
     const same = has(copy) ? copy : [...to.memories.values()].find((other) => other.bottleId === bottleId && has(other));
-    const old = !same && copy && (untouched(id) || textOf(copy) === textOf(memory)) ? copy : undefined, its = same?.id ?? old?.id ?? crypto.randomUUID();
-    if (!same) {
+    const old = same ?? (copy && (untouched(id) || textOf(copy) === textOf(memory)) ? copy : undefined), its = old?.id ?? crypto.randomUUID();
+    // A copy that is the same may still lack the picture of its map.
+    if (!same || (memory.place.picture && !same.place.picture)) {
       const photos = [...memory.photos, ...(old?.photos ?? []).filter((photo) => !memory.photos.some((other) => other.id === photo.id))];
-      await saveMemoryAndPublication(target.store, { ...memory, id: its, bottleId, photos }, old ? to.sharing.get(its) ?? null : null);
+      await saveMemoryAndPublication(target.store, { ...memory, id: its, bottleId, photos, place: withPicture(memory.place, old?.place) }, old ? to.sharing.get(its) ?? null : null);
       to = await target.read();
     }
     placedMemories.set(id, its);
@@ -815,7 +823,7 @@ export const keepAll = (target: Base, source: Base, elsewhere: Elsewhere = []) =
     return fields && fieldsOf(view).every(([key, value]) => value === null || fields.get(key) === value) && slots.every((kind) => !given[kind] || photos[kind]?.id === given[kind].id);
   }) && [...from.memories].every(([id, memory]) => {
     const its = to.memories.get(placedMemories.get(id)!);
-    return its && textOf(its) === textOf(memory) && memory.photos.every((photo) => its.photos.some((other) => other.id === photo.id));
+    return its && textOf(its) === textOf(memory) && (!memory.place.picture || its.place.picture) && memory.photos.every((photo) => its.photos.some((other) => other.id === photo.id));
   });
   if (!kept) throw new Error('Not everything could be kept');
 });

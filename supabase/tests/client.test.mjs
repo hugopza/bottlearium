@@ -1,6 +1,7 @@
 // app/src/social/supabase.ts against the local database.
 import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';
+import { projectMemory } from '../../app/src/model.ts';
 import { HandleTakenError } from '../../app/src/social/errors.ts';
 import { openBase } from '../../app/src/social/sync.ts';
 import { saveMemoryAndPublication } from '../../app/src/storage.ts';
@@ -131,4 +132,17 @@ test('favourites chosen on the network side are saved', async () => {
   await upload(server, [wine]);
   await server.social.setFavorites([wine.bottle.id]);
   assert.deepEqual((await server.own.read()).favorites, [wine.bottle.id]);
+});
+
+test('a post says where in parts, exactly as the app does without a server', async () => {
+  const [ada, ben] = [await d.person('whereada'), await d.person('whereben')], a = connect(ada), b = connect(ben);
+  const place = { region: 'Priorat', exact: 'Secret 1', point: { lat: 41.20471, lon: 0.77412 }, picture: new Blob(['map']) };
+  await b.social.follow(ada);
+  for (const [index, precision] of ['none', 'region', 'exact'].entries()) for (const its of [place, { region: '', exact: '', point: place.point }]) {
+    const wine = bottle(`Where ${index} ${its.region}`), note = memory(wine.bottle.id, { place: its });
+    await upload(a, [wine], [note], { audience: 'public', precision });
+    const post = (await b.social.feed()).items.find(({ bottle: { product } }) => product.name === wine.product.name);
+    const { location, where } = projectMemory(note, precision);
+    assert.deepEqual([post.location, post.where], [location, where], precision);
+  }
 });

@@ -37,7 +37,7 @@ async function contents({ store }) {
       view.edition.vintage, view.variant.volume, photo?.id, labels?.front?.id, labels?.back?.id, appearance?.label?.id, appearance?.backLabel?.id, appearance?.glass, rank.indexOf(view)]).sort(),
     memories: memories.filter(({ id }) => own(id)).map(({ id, title, place, photos }) => {
       const publication = publications.find(({ memoryId }) => memoryId === id);
-      return [id, title, place.exact, photos.map((photo) => photo.id), publication?.sharing, publication?.content.location];
+      return [id, title, place.exact, photos.map((photo) => photo.id), publication?.sharing, publication?.content.location, place.point, publication?.content.where];
     }).sort(),
   };
 }
@@ -904,4 +904,67 @@ test('the outline of a label reaches the other device, a copy and whoever sees t
   assert.deepEqual((await a.run()).failed, []);
   await b.run();
   assert.deepEqual((await outlineIn(b)).map((line) => line.length), [96, 3, 3, 3]);
+});
+
+const here = { lat: 41.20471, lon: 0.77412 }, elsewhere = { lat: -33.45012, lon: -70.66693 };
+const placeOf = async ({ store }, id) => (await store.snapshot()).memories.find((entry) => entry.id === id).place;
+const pictureOf = async (it, id) => (await placeOf(it, id)).picture?.text();
+const placed = (point, picture = 'map') => ({ region: 'Priorat', exact: 'Secret 1', point, ...(picture && { picture: new Blob([picture]) }) });
+
+test('the point on the map reaches the other device and moving or removing it does too; its picture stays where it was made', async () => {
+  const [a, b, account] = await pair('mapped');
+  const wine = bottle('Alfa'), sent = [];
+  await a.store.saveBottle(wine);
+  const { id } = await a.remember(memory(wine.bottle.id, { title: 'Here', place: placed(here) }));
+  const { own } = connect(d, account), save = own.save;
+  await a.base.sync({ ...own, save: (kind, item) => { sent.push(item); return save(kind, item); } });
+  assert.ok(sent.length && !/picture|blob/i.test(JSON.stringify(sent)));
+  await b.run();
+  assert.deepEqual(await placeOf(b, id), { region: 'Priorat', exact: 'Secret 1', point: here });
+  assert.equal(await pictureOf(a, id), 'map');
+
+  // The text changes on the other one: the point and the picture stay.
+  const change = async (it, changes) => it.remember({ ...(await it.store.snapshot()).memories.find((entry) => entry.id === id), ...changes });
+  await change(b, { title: 'Later' });
+  await b.run();
+  await a.run();
+  assert.deepEqual([(await placeOf(a, id)).point, await pictureOf(a, id), await titles(a)], [here, 'map', ['Later']]);
+  // Only the point changes: it counts as a change, and the old picture goes.
+  await change(b, { place: { ...await placeOf(b, id), point: elsewhere } });
+  assert.equal(await b.pending(), 1);
+  await b.run();
+  await a.run();
+  assert.deepEqual(await placeOf(a, id), { region: 'Priorat', exact: 'Secret 1', point: elsewhere });
+  await change(a, { place: { region: 'Priorat', exact: 'Secret 1' } });
+  await a.run();
+  await b.run();
+  assert.equal((await placeOf(b, id)).point, undefined);
+  await settled(a, b);
+});
+
+test('a point out of range stays here, counted, and does not stop the rest', async () => {
+  const [a, b] = await pair('outofrange'), wine = bottle('Alfa');
+  await a.store.saveBottle(wine);
+  const wrong = await a.remember(memory(wine.bottle.id, { title: 'Wrong', place: placed({ lat: 91, lon: 0 }) }));
+  await a.remember(memory(wine.bottle.id, { title: 'Right', place: placed(here) }));
+  assert.deepEqual((await a.run()).failed, [wrong.id]);
+  await b.run();
+  assert.deepEqual([await titles(b), await a.pending()], [['Right'], 1]);
+});
+
+test('bringing a collection keeps the points and their pictures, and brings a point moved since', async () => {
+  const [guest, mine] = [await device(null), await device(await d.person('placesbrought'))], wine = bottle('Alfa');
+  await guest.store.saveBottle(wine);
+  const entry = await guest.remember(memory(wine.bottle.id, { title: 'Here', place: placed(here) }));
+  await bringTo(mine.base, guest.base, []);
+  const { id } = (await mine.store.snapshot()).memories.find(({ title }) => title === 'Here');
+  assert.deepEqual([(await placeOf(mine, id)).point, await pictureOf(mine, id)], [here, 'map']);
+  await mine.run();
+  // The copy made there has the only picture.
+  await guest.remember({ ...entry, title: 'Again', place: placed(here, null) });
+  await bringTo(mine.base, guest.base, []);
+  assert.deepEqual([await titles(mine), await pictureOf(mine, id)], [['Again'], 'map']);
+  await guest.remember({ ...entry, title: 'Again', place: placed(elsewhere, 'other') });
+  await bringTo(mine.base, guest.base, []);
+  assert.deepEqual([(await placeOf(mine, id)).point, await pictureOf(mine, id)], [elsewhere, 'other']);
 });

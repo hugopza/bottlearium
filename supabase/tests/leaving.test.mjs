@@ -310,3 +310,22 @@ test('on recovering the connection somebody else is signed in, with or without a
   }
   for (const person of [ada, ben]) assert.equal((await d.rows(person, 'select id from profiles where id = $1', [person])).length, 1);
 });
+
+test('the copy has the points of the memories with their pictures, and both when it was moved on both', async () => {
+  await clear();
+  const ada = await d.person('points'), wine = bottle('Alfa'), map = (text) => new Blob([text]);
+  const place = (lat, picture) => ({ region: 'Priorat', exact: '', point: { lat, lon: 1 }, ...(picture && { picture: map(picture) }) });
+  await use(null, ({ store }) => store.saveBottle(wine));
+  const entry = await remember(null, memory(wine.bottle.id, { title: 'Moved', place: place(1, 'one') }));
+  await remember(null, memory(wine.bottle.id, { title: 'Same', place: place(5) }));
+  await use(null, (guest) => use(ada, (base) => bringTo(base, guest, [])));
+  await use(ada, async ({ store }) => {
+    for (const it of (await store.snapshot()).memories) await saveMemoryAndPublication(store, { ...it, place: it.title === 'Same' ? place(5, 'five') : place(2, 'two') }, null);
+  });
+  await remember(null, { ...entry, place: place(3, 'three') });
+  await remove(ada, {}, true);
+  const { memories } = await use(null, ({ store }) => store.snapshot());
+  const own = memories.filter(({ id }) => !id.startsWith('example-'));
+  assert.deepEqual((await Promise.all(own.map(async ({ title, place: { point, picture } }) => [point.lat, title, await picture?.text()]))).sort(),
+    [[2, 'Moved', 'two'], [3, 'Moved', 'three'], [5, 'Same', 'five']]);
+});

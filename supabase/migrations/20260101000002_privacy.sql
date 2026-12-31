@@ -86,17 +86,22 @@ begin
     delete from public.posts where author_id = new.owner_id and memory_id = new.id;
     return null;
   end if;
-  insert into public.posts as post (author_id, memory_id, bottle_id, audience, title, comment, location, date, rating, photo_ids)
+  insert into public.posts as post (author_id, memory_id, bottle_id, audience, title, comment, location, region, exact, lat, lon, date, rating, photo_ids)
   values (new.owner_id, new.id, new.bottle_id, new.audience, new.title, new.comment,
     case new.precision
       when 'region' then nullif(btrim(new.region), '')
       when 'exact' then nullif(concat_ws(', ', nullif(btrim(new.exact), ''), nullif(btrim(new.region), '')), '')
     end,
+    case when new.precision in ('region', 'exact') then nullif(btrim(new.region), '') end,
+    case when new.precision = 'exact' then nullif(btrim(new.exact), '') end,
+    case when new.precision = 'exact' then new.lat end,
+    case when new.precision = 'exact' then new.lon end,
     new.date, new.rating,
     private.post_photos(new.owner_id, new.id))
   on conflict (author_id, memory_id) do update set
     bottle_id = excluded.bottle_id, audience = excluded.audience, title = excluded.title, comment = excluded.comment,
-    location = excluded.location, date = excluded.date, rating = excluded.rating, photo_ids = excluded.photo_ids;
+    location = excluded.location, region = excluded.region, exact = excluded.exact, lat = excluded.lat, lon = excluded.lon,
+    date = excluded.date, rating = excluded.rating, photo_ids = excluded.photo_ids;
   return null;
 end
 $$;
@@ -219,7 +224,7 @@ revoke all on public.profiles, public.bottles, public.photos, public.favorites, 
 grant select on public.profiles, public.bottles, public.photos, public.favorites, public.memories,
   public.follows, public.likes, public.saves, public.comments, public.blocks to authenticated;
 -- memory_id stays hidden.
-grant select (id, author_id, bottle_id, audience, title, comment, location, date, rating, photo_ids, published_at)
+grant select (id, author_id, bottle_id, audience, title, comment, location, region, exact, lat, lon, date, rating, photo_ids, published_at)
   on public.posts to authenticated;
 
 grant insert (id, handle, name), update (handle, name, bio, avatar_id, is_private) on public.profiles to authenticated;
@@ -227,7 +232,7 @@ grant insert (id, name, producer, edition, vintage, volume, abv, category, origi
   update (name, producer, edition, vintage, volume, abv, category, origin, shape, appearance, change), delete on public.bottles to authenticated;
 grant insert, delete on public.favorites to authenticated;
 grant insert, delete,
-  update (bottle_id, title, comment, date, region, exact, rating, audience, precision, change) on public.memories to authenticated;
+  update (bottle_id, title, comment, date, region, exact, lat, lon, rating, audience, precision, change) on public.memories to authenticated;
 grant update (accepted), delete on public.follows to authenticated;
 grant insert (post_id), delete on public.likes, public.saves to authenticated;
 grant insert (post_id, body), delete on public.comments to authenticated;

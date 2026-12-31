@@ -23,7 +23,7 @@ async function saveBottle(owner, bottle) {
 async function addMemory(owner, bottleId, { photo_ids, ...changes } = {}) {
   const memory = {
     id: uuid(), bottle_id: bottleId, title: 'Title', comment: 'Comment', date: '2025-05-01',
-    region: 'Priorat', exact: `${secret} street 1`, ...changes,
+    region: 'Priorat', exact: `${secret} street 1`, lat: 41.20471, lon: 0.77412, ...changes,
   };
   if (!('revision' in memory)) {
     memory.revision = await revisionOf('memories', owner, memory.id);
@@ -67,7 +67,7 @@ async function everything(id) {
   for (const table of ['profiles', 'bottles', 'photos', 'favorites', 'memories', 'follows', 'likes', 'saves', 'comments', 'blocks', 'reports']) {
     await attempt(() => d.rows(id, `select * from ${table}`));
   }
-  await attempt(() => d.rows(id, 'select id, author_id, bottle_id, audience, title, comment, location, date, rating, photo_ids, published_at from posts'));
+  await attempt(() => d.rows(id, 'select id, author_id, bottle_id, audience, title, comment, location, region, exact, lat, lon, date, rating, photo_ids, published_at from posts'));
   for (const name of ['get_posts', 'get_cellar', 'get_favorites', 'get_followers', 'get_following']) await attempt(() => d.call(id, name, { person: author }));
   await attempt(() => d.call(id, 'get_feed'));
   await attempt(() => d.call(id, 'get_person', { handle: 'author' }));
@@ -101,13 +101,16 @@ test('elevated functions are private and have a fixed search path', async () => 
   }
 });
 
+/** The exact place that addMemory writes: its name and its point, however rounded. */
+const hidden = /SECRET|41\.2|0\.77/;
+
 test('an unshared memory and the exact place reach nobody else, by any route', async () => {
   await addMemory(author, bottle, { title: `${secret} diary`, photo_ids: [photos.unshared] });
   await share({ precision: 'region' });
   assert.match(await everything(author), /SECRET diary/);
   for (const id of [follower, requester, stranger, blocked, visitor]) {
     const found = await everything(id);
-    assert.doesNotMatch(found, /SECRET/);
+    assert.doesNotMatch(found, hidden);
     assert.ok(!found.includes(photos.unshared));
     assert.ok(!found.includes(photos.original));
   }
@@ -115,9 +118,63 @@ test('an unshared memory and the exact place reach nobody else, by any route', a
 });
 
 test('the place is reduced on the server to the chosen precision', async () => {
-  assert.equal((await share({ precision: 'none' })).location, null);
-  assert.equal((await share({ precision: 'region' })).location, 'Priorat');
-  assert.equal((await share({ precision: 'exact' })).location, 'SECRET street 1, Priorat');
+  const of = ({ location, region, exact, lat, lon }) => [location, region, exact, lat, lon];
+  assert.deepEqual(of(await share({ precision: 'none' })), [null, null, null, null, null]);
+  assert.deepEqual(of(await share({ precision: 'region' })), ['Priorat', 'Priorat', null, null, null]);
+  assert.deepEqual(of(await share({ precision: 'exact' })), ['SECRET street 1, Priorat', 'Priorat', 'SECRET street 1', 41.20471, 0.77412]);
+  assert.deepEqual(of(await share({ precision: 'exact', region: ' ', exact: '' })), [null, null, null, 41.20471, 0.77412]);
+  assert.deepEqual(of(await share({ precision: 'region', region: ' ' })), [null, null, null, null, null]);
+});
+
+test('the point and the exact place reach others only while shared exactly, and leave the post when it is reduced', async () => {
+  const everybody = { follower, requester, stranger, blocked, visitor };
+  const id = uuid(), save = (precision, audience = 'followers') => addMemory(author, bottle, { id, precision, audience });
+  /** Who finds the zone, and who the exact place, by any route. */
+  async function who() {
+    const found = await Promise.all(Object.entries(everybody).map(async ([name, person]) => [name, await everything(person)]));
+    return [/Priorat/, /SECRET/, /41\.20471/, /0\.77412/, hidden].map((what) => found.filter(([, text]) => what.test(text)).map(([name]) => name).join());
+  }
+  const nobody = ['', '', '', '', ''], zone = ['follower', '', '', '', ''], all = ['follower', 'follower', 'follower', 'follower', 'follower'];
+  await addMemory(author, bottle, { id });
+  assert.deepEqual(await who(), nobody);
+  for (const [precision, seen] of [['none', nobody], ['region', zone], ['exact', all], ['region', zone], ['exact', all], ['none', nobody]]) {
+    await save(precision);
+    assert.deepEqual(await who(), seen, precision);
+  }
+  // Written straight into the table, without the function.
+  for (const [precision, seen] of [['exact', all], ['region', zone], ['none', nobody]]) {
+    await d.rows(author, 'update memories set precision = $1, lat = 41.20471, lon = 0.77412 where id = $2', [precision, id]);
+    assert.deepEqual(await who(), seen, precision);
+  }
+  await save('exact');
+  await addMemory(author, bottle, { id });
+  assert.deepEqual(await who(), nobody);
+
+  // Public, on an open profile: whoever is blocked still sees nothing, nor do visitors.
+  await d.call(author, 'update_profile', { changes: { isPrivate: false } });
+  await save('region', 'public');
+  assert.deepEqual(await who(), ['follower,requester,stranger', '', '', '', '']);
+  await save('exact', 'public');
+  assert.deepEqual(await who(), Array(5).fill('follower,requester,stranger'));
+  // The same post, by its own address.
+  const { id: post } = await postOf(id), { exact, region, lat, lon } = await d.call(stranger, 'get_post', { post });
+  assert.deepEqual([exact, region, lat, lon], ['SECRET street 1', 'Priorat', 41.20471, 0.77412]);
+  await save('region', 'public');
+  const reduced = await d.call(stranger, 'get_post', { post });
+  assert.deepEqual([reduced.exact, reduced.region, reduced.lat, reduced.lon], [null, 'Priorat', null, null]);
+  await save('exact', 'followers');
+  assert.deepEqual(await who(), all);
+});
+
+test('a point has both numbers, within range, or none', async () => {
+  const at = (lat, lon) => addMemory(author, bottle, { lat, lon });
+  for (const [lat, lon] of [[90, 180], [-90, -180], [0, 0], [null, null]]) {
+    const id = await at(lat, lon), { memories } = await d.call(author, 'my_collection'), its = memories.find((memory) => memory.id === id);
+    assert.deepEqual([its.lat, its.lon], [lat, lon]);
+  }
+  for (const [lat, lon] of [[90.00001, 0], [-90.00001, 0], [0, 180.00001], [0, -180.00001], [41, null], [null, 1], ['NaN', 0], [0, 'NaN'], ['Infinity', 0], [0, '-Infinity']]) {
+    await assert.rejects(at(lat, lon), { code: '23514' }, `${lat} ${lon}`);
+  }
 });
 
 test('the author cannot be tricked by a hidden column and nobody writes posts directly', async () => {

@@ -165,6 +165,9 @@ create table public.memories (
   date date not null,
   region text not null default '' check (char_length(region) <= 100),
   exact text not null default '' check (char_length(exact) <= 160),
+  -- The point chosen on the map, as private as `exact`.
+  lat double precision check (lat between -90 and 90),
+  lon double precision check (lon between -180 and 180),
   rating integer check (rating between 1 and 5),
   audience text check (audience in ('followers', 'public')),
   precision text check (precision in ('none', 'region', 'exact')),
@@ -173,6 +176,7 @@ create table public.memories (
   -- The revision that last changed who can see it or how precisely; 0 if it has never been shared.
   shared_revision integer not null default 0,
   check ((audience is null) = (precision is null)),
+  check ((lat is null) = (lon is null)),
   primary key (owner_id, id),
   foreign key (owner_id, bottle_id) references public.bottles on delete cascade
 );
@@ -195,6 +199,11 @@ create table public.posts (
   title text not null,
   comment text not null,
   location text,
+  -- The same in parts. `exact`, `lat` and `lon` only with the precision 'exact'.
+  region text,
+  exact text,
+  lat double precision,
+  lon double precision,
   date date not null,
   rating integer,
   photo_ids uuid[] not null,

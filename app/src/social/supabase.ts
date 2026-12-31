@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Appearance, Audience, BottleView, Category, GeometryFamily, LabelPicture, Photo, Precision } from '../model.ts';
+import type { Point as MapPoint, PublicPlace } from '../place/place.ts';
 import type { Page, Person, PersonRef, Post, PostComment, Relation, SocialApi } from './api.ts';
 import { HandleTakenError } from './errors.ts';
 
@@ -56,6 +57,8 @@ type PersonRow = RefRow & {
 };
 type PostRow = {
   id: string; author: RefRow; bottle: BottleRow; title: string; comment: string; location: string | null; date: string;
+  /** The place in parts. Without `exact`, `lat` and `lon` unless the author shares exactly where. */
+  region: string | null; exact: string | null; lat: number | null; lon: number | null;
   publishedAt: string; rating: number | null; photoIds: string[]; likes: number; liked: boolean; saved: boolean; comments: number;
 };
 type CommentRow = { id: string; author: RefRow; text: string; createdAt: string; mine: boolean };
@@ -69,6 +72,8 @@ export type OwnBottle = {
 };
 export type OwnMemory = {
   id: string; bottle_id: string; title: string; comment: string; date: string; region: string; exact: string; rating: number | null;
+  /** The point on the map: both or neither. */
+  lat: number | null; lon: number | null;
   audience: Audience | null; precision: Precision | null; revision: number | null; change: string | null;
   /** The revision that last changed its sharing; 0 if never shared. */
   shared_revision?: number; published_at?: string | null;
@@ -164,6 +169,13 @@ export function cleanAppearance({ profile, glass, capsule, capsuleFrom, ...label
 /** Storage answers 400 to almost everything and puts the real status inside. 0: no answer. */
 const storageStatus = (error: object) => Number(('statusCode' in error && error.statusCode) || ('status' in error && error.status) || 0);
 
+/** Like publicPlace, which is what the same post shows without a server. */
+function toPlace({ region, exact, lat, lon }: PostRow): PublicPlace | undefined {
+  const point = pointOf({ lat, lon });
+  return region || exact || point ? { ...(region && { region }), ...(exact && { exact }), ...(point && { point }) } : undefined;
+}
+export const pointOf = ({ lat, lon }: { lat: number | null; lon: number | null }): MapPoint | undefined => lat == null || lon == null ? undefined : { lat, lon };
+
 /** The server as one person sees it. Every call says who, and fails with 'other_person' if by then it is somebody else. */
 export function createServer(client: SupabaseClient, me: string, shrink = shrinkImage) {
   const links = new Map<string, { url: string; until: number }>();
@@ -239,7 +251,7 @@ export function createServer(client: SupabaseClient, me: string, shrink = shrink
       ...rows.flatMap(({ author, photoIds }) => photoIds.map((id) => filePath(author.id, id)))]);
     return Promise.all(rows.map(async (row) => ({
       id: row.id, author: toRef(row.author, link), bottle: await toView(row.bottle, row.author.id), title: row.title, comment: row.comment,
-      location: row.location ?? undefined, date: row.date, publishedAt: row.publishedAt, rating: row.rating ?? undefined,
+      location: row.location ?? undefined, where: toPlace(row), date: row.date, publishedAt: row.publishedAt, rating: row.rating ?? undefined,
       photos: row.photoIds.flatMap((id) => link(filePath(row.author.id, id)) ?? []),
       likes: row.likes, liked: row.liked, saved: row.saved, comments: row.comments,
     })));
