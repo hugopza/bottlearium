@@ -1,9 +1,9 @@
 import type { BottleView } from '../model.ts';
 import { bottleMetadata, bottleName, projectMemory } from '../model.ts';
 import type { CollectionStore } from '../storage.ts';
-import type { Page, Person, PersonRef, Picture, Post, PostComment, ProfileChanges, Relation, SocialApi } from './api.ts';
+import type { Activity, ActivityPost, Page, Person, PersonRef, Picture, Post, PostComment, ProfileChanges, Relation, SocialApi } from './api.ts';
 import { HandleTakenError } from './errors.ts';
-import { examplePeople } from './examples.ts';
+import { examplePeople, exampleReactions } from './examples.ts';
 import type { ExamplePerson, ExamplePost } from './examples.ts';
 import { normalize } from './format.ts';
 
@@ -26,13 +26,15 @@ type State = {
   /** Newest last. */
   saved: string[];
   comments: { id: string; postId: string; text: string; createdAt: string }[];
+  /** Activity up to then has been seen. */
+  seenAt: string;
   reports: { target: Record<string, string>; reason: string; createdAt: string }[];
 };
 
 const initial: State = {
   me: { name: 'Tu', handle: 'convidat', bio: '', isPrivate: false },
   following: ['example-laia', 'example-marc', 'example-claudia'],
-  requested: [], accepted: [], declined: [], blocked: [], liked: [], saved: [], comments: [], reports: [],
+  requested: [], accepted: [], declined: [], blocked: [], liked: [], saved: [], comments: [], seenAt: '', reports: [],
 };
 
 /** A post with what is needed to decide who sees it. */
@@ -150,10 +152,20 @@ export class LocalSocial implements SocialApi {
     };
   }
 
-  private reactions(state: State, id: string, publishedAt: string, source?: ExamplePost) {
+  /** What the example followers have left on a post of the user, by now. */
+  private received(state: State, { memoryId, publishedAt }: Pick<Collection['publications'][number], 'memoryId' | 'publishedAt'>) {
+    const { likes, comments } = exampleReactions[memoryId] ?? { likes: [], comments: [] };
+    const followers = new Set(this.exampleFollowers(state, meId).map(({ id }) => id));
+    const arrived = <T extends { by: string; after: number }>(list: T[]) => list
+      .map((item) => ({ ...item, at: new Date(Date.parse(publishedAt) + item.after * 60_000).toISOString() }))
+      .filter(({ by, at }) => followers.has(by) && Date.parse(at) <= Date.now());
+    return { likes: arrived(likes), comments: arrived(comments) };
+  }
+
+  private reactions(state: State, id: string, publishedAt: string, source: Pick<ExamplePost, 'likes' | 'comments'>) {
     const liked = state.liked.includes(id);
-    const likes = source?.likes.filter((person) => !state.blocked.includes(person)).length ?? 0;
-    const comments = source?.comments.filter(({ by }) => !state.blocked.includes(by)).length ?? 0;
+    const likes = source.likes.filter((person) => !state.blocked.includes(person)).length;
+    const comments = source.comments.filter(({ by }) => !state.blocked.includes(by)).length;
     return {
       liked, likes: likes + Number(liked), saved: state.saved.includes(id),
       comments: comments + this.ownComments(state, id, publishedAt).length,
@@ -167,15 +179,16 @@ export class LocalSocial implements SocialApi {
 
   /** Every post the user may see, newest first. */
   private entries(state: State, { bottles, publications }: Collection): Entry[] {
-    const own = publications.flatMap(({ id, bottleId, publishedAt, sharing, content }): Entry[] => {
+    const own = publications.flatMap(({ id, memoryId, bottleId, publishedAt, sharing, content }): Entry[] => {
       const bottle = bottles.find((view) => view.bottle.id === bottleId);
       if (!bottle) return [];
       const { title, comment, date, rating, location, where, photos } = content;
+      const { likes, comments } = this.received(state, { memoryId, publishedAt });
       return [{
         authorId: meId, isPublic: sharing.audience === 'public',
         post: {
           id, author: this.meRef(state), bottle, title, comment, date, rating, location, where, publishedAt,
-          photos: photos.map(({ blob }) => blob), ...this.reactions(state, id, publishedAt),
+          photos: photos.map(({ blob }) => blob), ...this.reactions(state, id, publishedAt, { likes: likes.map(({ by }) => by), comments }),
         },
       }];
     });
@@ -322,6 +335,43 @@ export class LocalSocial implements SocialApi {
     this.change((state) => accept ? { accepted: including(state.accepted, personId) } : { declined: including(state.declined, personId) });
   }
 
+  private async allActivity(): Promise<Activity[]> {
+    const { bottles, publications } = await this.store.snapshot();
+    const state = this.read();
+    const refOf = (id: string) => this.ref(this.people.find((person) => person.id === id)!);
+    const onPosts = publications.flatMap((publication): Activity[] => {
+      const bottle = bottles.find((view) => view.bottle.id === publication.bottleId);
+      if (!bottle) return [];
+      const { id, content: { title, photos } } = publication;
+      const post: ActivityPost = { id, title: title || bottleName(bottle), picture: photos[0]?.blob, bottle: photos.length ? undefined : bottle };
+      const { likes, comments } = this.received(state, publication);
+      const [last] = [...likes].sort((a, b) => b.at.localeCompare(a.at));
+      return [
+        ...(last ? [{ id: `like-${id}`, kind: 'like' as const, at: last.at, person: refOf(last.by), others: likes.length - 1, post }] : []),
+        ...comments.map(({ by, text, at }, index) => ({ id: `comment-${id}-${index}`, kind: 'comment' as const, at, person: refOf(by), text, post })),
+      ];
+    });
+    const follows = this.exampleFollowers(state, meId).map((person): Activity => {
+      const { isPrivate, relation } = this.toPerson(state, person);
+      return { id: `follow-${person.id}`, kind: 'follow', at: person.toUserAt ?? '', person: { ...this.ref(person), isPrivate, relation } };
+    });
+    return [...onPosts, ...follows].sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
+  }
+
+  async activity(after?: string) {
+    return page(await this.allActivity(), ({ id }) => id, after);
+  }
+
+  async news() {
+    const [activity, requests] = await Promise.all([this.allActivity(), this.requests()]);
+    const { seenAt } = this.read();
+    return { requests: requests.length, activity: activity.filter(({ at }) => at > seenAt).length };
+  }
+
+  async seeActivity(until: string) {
+    this.change(({ seenAt }) => ({ seenAt: until > seenAt ? until : seenAt }));
+  }
+
   async unblock(personId: string) {
     this.change((state) => ({ blocked: without(state.blocked, personId) }));
   }
@@ -352,8 +402,9 @@ export class LocalSocial implements SocialApi {
   async comments(postId: string, after?: string) {
     const post = await this.post(postId);
     if (!post) return { items: [] };
+    const publication = (await this.store.snapshot()).publications.find(({ id }) => id === postId);
     const state = this.read();
-    const source = this.people.flatMap((person) => person.posts).find(({ id }) => id === postId);
+    const source = publication ? this.received(state, publication) : this.people.flatMap((person) => person.posts).find(({ id }) => id === postId);
     const comments: PostComment[] = [
       ...(source?.comments ?? []).flatMap(({ by, text, at }, index) => {
         const author = this.find(state, by);

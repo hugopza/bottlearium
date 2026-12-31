@@ -128,7 +128,7 @@ export function PersonPage({ handle }: { handle?: string }) {
         <li><Count href={visible ? personHref(person.handle, 'cellers') : undefined} count={person.following} word={words.following} means={meaning.following(who)} /></li>
       </ul>
       {own ? <a className="button secondary" href="#/perfil/edita">Edita el perfil</a> : <FollowButton person={person} />}
-      {own && requests.length > 0 && <a className="notice" href="#/perfil/sollicituds">
+      {own && requests.length > 0 && <a className="notice" href="#/avisos">
         {plural(requests.length, { one: 'persona vol seguir-te', many: 'persones volen seguir-te' })}<Icon name="arrow" size={16} /></a>}
     </div>
     {visible ? <><Favorites person={person} />{own ? <OwnRecords /> : <SharedRecords person={person} />}</>
@@ -170,18 +170,7 @@ function People({ person, list, own }: { person: Person; list: 'followers' | 'fo
   </>;
 }
 
-export function Requests() {
-  const { api } = useSession();
-  const { value, ...status } = useQuery('requests', () => api.requests());
-  return <section className="narrow">
-    <PageHead title="Sol·licituds" subtitle="Persones que volen seguir-te" back="#/perfil" />
-    <Status {...status} />
-    <ul className="people">{value?.map((person) => <RequestRow key={person.id} person={person} />)}</ul>
-    {value && !value.length && <Empty title="Cap sol·licitud pendent" />}
-  </section>;
-}
-
-function RequestRow({ person }: { person: Person }) {
+export function RequestRow({ person }: { person: Person }) {
   const { api, notify } = useSession();
   const answering = useRef(false);
   const [busy, setBusy] = useState(false);

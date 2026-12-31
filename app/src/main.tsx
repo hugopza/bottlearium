@@ -12,7 +12,8 @@ import type { AccountPart, Session } from './social/context.ts';
 import { Feed, PostPage, SavedPosts } from './social/Feed.tsx';
 import { LocalSocial } from './social/local.ts';
 import { savedScroll, startNavigation, usePath } from './social/nav.ts';
-import { EditProfile, OrderFavorites, PeopleList, PersonBottle, PersonPage, Requests } from './social/Profile.tsx';
+import { ActivityPage, Bell } from './social/Activity.tsx';
+import { EditProfile, OrderFavorites, PeopleList, PersonBottle, PersonPage } from './social/Profile.tsx';
 import { refreshQueries } from './social/query.ts';
 import { PlacePage, Search } from './social/Search.tsx';
 import './styles.css';
@@ -46,6 +47,7 @@ function Page({ path, data, store, refresh }: {
   if (section === 'persona' && action === 'vinoteca' && step === '3d') return <PersonCellar key={path} handle={id} show3D initialBottleId={more} />;
   if (more !== undefined) return <Missing />;
   if (section === 'inici' && !id) return <Feed />;
+  if (section === 'avisos' && !id) return <ActivityPage />;
   if (section === 'publicacio' && id && !action) return <PostPage key={id} id={id} />;
   if (section === 'cerca' && id === 'llocs' && action && !step) return <PlacePage name={action} />;
   if (section === 'cerca' && (!id || id === 'ampolles' || id === 'llocs') && !action) return <Search tab={id} />;
@@ -58,7 +60,7 @@ function Page({ path, data, store, refresh }: {
     if (id === 'edita') return <EditProfile />;
     if (id === 'desats') return <SavedPosts />;
     if (id === 'preferides') return <OrderFavorites />;
-    if (id === 'sollicituds') return <Requests />;
+    if (id === 'sollicituds') return <ActivityPage />;
     const page = account?.page(id);
     if (page) return page;
   }
@@ -151,11 +153,14 @@ function App({ account }: { account?: AccountPart }) {
   }, [api, store, data, refresh, favorites]);
 
   const section = path.split('/')[0];
-  const current = section === 'ampolla' ? 'vinoteca' : section === 'record' ? 'perfil' : ['publicacio', 'cerca', 'persona'].includes(section) ? 'inici' : section;
+  const current = section === 'ampolla' ? 'vinoteca' : section === 'record' ? 'perfil' : ['publicacio', 'cerca', 'persona', 'avisos'].includes(section) ? 'inici' : section;
   return <>
     <header className={`site-header ${path === 'inici' ? 'at-home' : ''}`}><div className="header-inner">
       <a className="wordmark" href="#/inici"><img src="/logo.svg" alt="Bottlearium" width="143" height="38" /></a>
-      <a className="plain-button" href="#/cerca" aria-label="Cerca"><Icon name="search" size={25} /></a>
+      <div className="header-actions">
+        <a className="plain-button" href="#/cerca" aria-label="Cerca"><Icon name="search" size={25} /></a>
+        <Bell api={api} home={path === 'inici'} remote={Boolean(account?.api)} />
+      </div>
     </div></header>
     <nav className="site-nav" aria-label="Navegació principal"><div className="nav-inner">
       {navigation.map(({ route, label, icon }) => <a key={route} href={`#/${route}`} aria-label={label}

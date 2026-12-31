@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Appearance, Audience, BottleView, Category, GeometryFamily, LabelPicture, Photo, Precision } from '../model.ts';
 import type { Point as MapPoint, PublicPlace } from '../place/place.ts';
-import type { Page, Person, PersonRef, Post, PostComment, Relation, SocialApi } from './api.ts';
+import type { Activity, News, Page, Person, PersonRef, Post, PostComment, Relation, SocialApi } from './api.ts';
 import { HandleTakenError } from './errors.ts';
 
 // The server version of SocialApi, and the user's own collection for sync.ts. Every privacy rule is
@@ -62,6 +62,10 @@ type PostRow = {
   publishedAt: string; rating: number | null; photoIds: string[]; likes: number; liked: boolean; saved: boolean; comments: number;
 };
 type CommentRow = { id: string; author: RefRow; text: string; createdAt: string; mine: boolean };
+type ActivityRow = {
+  id: string; kind: Activity['kind']; at: string; person: RefRow & Pick<Person, 'isPrivate' | 'relation'>; others: number | null; text: string | null;
+  post: { id: string; title: string; photoId: string | null; bottle: BottleRow | null } | null;
+};
 type Row<T> = T & { cursor: string };
 
 /** A bottle and a memory as their owner stores them, with the private parts. `revision`: the one on the server, null if new. */
@@ -262,6 +266,17 @@ export function createServer(client: SupabaseClient, me: string, shrink = shrink
     return rows.map(({ id, author, text, createdAt, mine }) => ({ id, author: toRef(author, link), text, createdAt, mine }));
   }
 
+  async function toActivity(rows: ActivityRow[]): Promise<Activity[]> {
+    const link = await sign([...avatarPaths(rows.map(({ person }) => person)), ...rows.flatMap(({ post }) => post?.photoId ? [filePath(me, post.photoId)] : [])]);
+    return Promise.all(rows.map(async ({ id, kind, at, person, others, text, post }) => ({
+      id, kind, at, person: { ...toRef(person, link), isPrivate: person.isPrivate, relation: person.relation }, others: others ?? 0, text: text ?? '',
+      post: post && {
+        id: post.id, title: post.title, picture: post.photoId ? link(filePath(me, post.photoId)) : undefined,
+        bottle: post.bottle ? await toView(post.bottle, me) : undefined,
+      },
+    }) as Activity));
+  }
+
   async function page<R, T>(name: string, args: Record<string, unknown>, convert: (rows: R[]) => Promise<T[]>): Promise<Page<T>> {
     const rows = await call<Row<R>[]>(name, args);
     const items = rows.slice(0, pageSize);
@@ -346,6 +361,9 @@ export function createServer(client: SupabaseClient, me: string, shrink = shrink
     async unfollow(person) { await call('unfollow_person', { person }); },
     async requests() { return toPeople(await call('get_requests')); },
     async answerRequest(person, accept) { await call('answer_request', { person, accept }); },
+    activity: (after) => page('get_activity', { after }, toActivity),
+    news: () => call<News>('get_news'),
+    async seeActivity(until) { await call('see_activity', { until }); },
     async block(person) { await call('block_person', { person }); },
     async unblock(person) { await call('unblock_person', { person }); },
     async blocked() { return (await call<RefRow[]>('get_blocked')).map((row) => toRef(row, () => undefined)); },

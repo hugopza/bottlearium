@@ -109,7 +109,7 @@ export function MoreMenu({ label, className = 'plain-button', items = [], report
   </>;
 }
 
-export function FollowButton({ person, small }: { person: Person; small?: boolean }) {
+export function FollowButton({ person, small }: { person: Pick<Person, 'id' | 'name' | 'relation' | 'isPrivate'> & { followers?: number }; small?: boolean }) {
   const { api, notify } = useSession();
   const [leaving, setLeaving] = useState(false);
   const [working, setWorking] = useState(false);
@@ -120,8 +120,8 @@ export function FollowButton({ person, small }: { person: Person; small?: boolea
     if (working) return;
     setWorking(true);
     const send = next === 'none' ? () => api.unfollow(person.id) : () => api.follow(person.id);
-    const move = (from: Person['relation'], to: Person['relation']) => (value: Person) => ({
-      relation: to, followers: value.followers + Number(to === 'following') - Number(from === 'following'),
+    const move = (from: Person['relation'], to: Person['relation']) => (value: typeof person) => ({
+      relation: to, ...(value.followers !== undefined && { followers: value.followers + Number(to === 'following') - Number(from === 'following') }),
     });
     try { await change(person, move(relation, next), move(next, relation), send); }
     catch { notify(failure); }
