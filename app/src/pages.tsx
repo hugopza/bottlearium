@@ -58,8 +58,8 @@ export function Cellar({ bottles, show3D, initialBottleId, person }: {
 
   return <section>
     <div className="page-title">{person && <BackLink href={personHref(person.handle)} />}
-      <h1>{person ? <><span className="sr-only">Vinoteca de </span>{person.name}</> : 'Vinoteca'}</h1>
-      <div className="segmented" aria-label="Vista de la vinoteca">
+      <h1>{person ? <><span className="sr-only">Celler de </span>{person.name}</> : 'Celler'}</h1>
+      <div className="segmented" aria-label="Vista del celler">
         <a href={base} aria-current="page">Llista</a><a href={`${base}/3d`}>3D</a>
       </div>
     </div>
@@ -95,7 +95,7 @@ export function PersonCellar({ handle, show3D, initialBottleId }: { handle: stri
   const { api } = useSession();
   const { value: person, loaded, failed } = useQuery(`person:${handle}`, () => api.person(handle));
   if (person?.visible) return <VisibleCellar key={person.id} person={person} show3D={show3D} initialBottleId={initialBottleId} />;
-  return <section className="narrow"><PageHead title="Vinoteca" back={personHref(handle)} /><Status loaded={loaded} failed={failed} />
+  return <section className="narrow"><PageHead title="Celler" back={personHref(handle)} /><Status loaded={loaded} failed={failed} />
     {loaded && <Empty title={person ? 'Aquest perfil és privat' : 'Aquest perfil no està disponible'} />}</section>;
 }
 
@@ -103,7 +103,7 @@ function VisibleCellar({ person, ...view }: { person: Person; show3D: boolean; i
   const { api } = useSession();
   const { value, ...status } = useQuery(`cellar:${person.id}`, () => api.cellar(person.id));
   return value ? <Cellar bottles={value} person={person} {...view} /> : <section className="narrow">
-    <PageHead title="Vinoteca" back={personHref(person.handle)} /><Status {...status} />
+    <PageHead title="Celler" back={personHref(person.handle)} /><Status {...status} />
   </section>;
 }
 

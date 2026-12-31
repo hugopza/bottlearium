@@ -114,7 +114,7 @@ export function PersonPage({ handle }: { handle?: string }) {
         </>}
       </div>
       {visible && person.bottles > 0 && <a className="hero-link" href={cellar}>
-        <span>{own ? 'Entra a la vinoteca' : 'Entra a la seva vinoteca'}<Icon name="arrow" size={16} /></span></a>}
+        <span>{own ? 'Entra al celler' : 'Entra al seu celler'}<Icon name="arrow" size={16} /></span></a>}
     </div>
     <div className="person-head">
       <Avatar person={person} size={92} />
@@ -235,7 +235,7 @@ export function OrderFavorites() {
       </li>;
     })}</ol>
     <p className="sr-only" role="status">{message}</p>
-    {!views.length && <Empty title="Cap preferida"><p>Marca-les amb l’estrella des de la vinoteca.</p><a className="button primary" href="#/vinoteca">Vés a la vinoteca</a></Empty>}
+    {!views.length && <Empty title="Cap preferida"><p>Marca-les amb l’estrella des del celler.</p><a className="button primary" href="#/vinoteca">Vés al celler</a></Empty>}
   </section>;
 }
 
@@ -348,7 +348,7 @@ function BottleOf({ person, id, back }: { person: Person; id: string; back: stri
     <div className="bottle-head"><h1>{bottleName(view)}</h1>
       {view.product.producer && <p>{view.product.producer}</p>}
       <p className="muted">{bottleMetadata(view)}</p>
-      <a className="owner" href={personHref(person.handle)}><Avatar person={person} size={28} /> A la vinoteca de {person.name}</a></div>
+      <a className="owner" href={personHref(person.handle)}><Avatar person={person} size={28} /> Al celler de {person.name}</a></div>
     <Status loaded={posts.loaded} failed={posts.failed} />
     {about.map((post) => <PostCard key={post.id} post={post} />)}
     <More load={posts.more} />

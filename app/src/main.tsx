@@ -26,7 +26,7 @@ const AccountGate = import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SU
 
 const navigation = [
   { route: 'inici', label: 'Inici', icon: 'home' },
-  { route: 'vinoteca', label: 'Vinoteca', icon: 'cellar' },
+  { route: 'vinoteca', label: 'Celler', icon: 'cellar' },
   { route: 'escaneja', label: 'Escaneja', icon: 'scan' },
   { route: 'perfil', label: 'Perfil', icon: 'profile' },
 ] as const;
