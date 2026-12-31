@@ -1,0 +1,12 @@
+# Only the entry and the legal pages. Everything else is behind signing in. /assets/ and the pictures are for drawing them.
+User-agent: *
+Allow: /$
+Allow: /privacitat$
+Allow: /condicions$
+Allow: /assets/
+Allow: /legal.css$
+Allow: /login.webp$
+Allow: /logo.svg$
+Allow: /icon
+Allow: /og.png$
+Disallow: /
