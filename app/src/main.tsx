@@ -154,7 +154,7 @@ function App({ account }: { account?: AccountPart }) {
   const current = section === 'ampolla' ? 'vinoteca' : section === 'record' ? 'perfil' : ['publicacio', 'cerca', 'persona'].includes(section) ? 'inici' : section;
   return <>
     <header className={`site-header ${path === 'inici' ? 'at-home' : ''}`}><div className="header-inner">
-      <a className="wordmark" href="#/inici">Bottlearium</a>
+      <a className="wordmark" href="#/inici"><img src="/logo.svg" alt="Bottlearium" width="143" height="38" /></a>
       <a className="plain-button" href="#/cerca" aria-label="Cerca"><Icon name="search" size={25} /></a>
     </div></header>
     <nav className="site-nav" aria-label="Navegació principal"><div className="nav-inner">

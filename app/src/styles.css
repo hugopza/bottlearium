@@ -42,7 +42,7 @@ small { font-size: .82rem; line-height: 1.35; color: var(--muted); }
 }
 .header-inner { min-height: 60px; display: flex; align-items: center; justify-content: space-between; }
 .header-inner .plain-button { margin-right: -10px; }
-.wordmark { color: var(--green); font: 400 1.72rem/44px var(--serif); letter-spacing: -.02em; }
+.wordmark { display: flex; align-items: center; min-height: 44px; }
 .plain-button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ink); flex: none; }
 .plain-button:active { opacity: .5; }
 /* No bar: the page fades out under four quiet icons. */
