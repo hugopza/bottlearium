@@ -14,6 +14,9 @@ export const toDrawing = ({ bottle, product, edition, geometry }: BottleView): C
 /** The photos are still being read. Afterwards there is always an appearance, even an empty one. */
 export const isBeingRead = ({ bottle }: BottleView) => !bottle.appearance && !examples.has(bottle.id) && Boolean(bottle.photo ?? bottle.labels?.front);
 
+/** Nothing to draw yet: the photos are being read, or the label is on its way. Plain paper would look like a label that failed. */
+export const isWaiting = (view: BottleView) => isBeingRead(view) || Boolean(view.bottle.labelComing && !view.bottle.appearance?.label);
+
 /** The drawing can already be shown, but the photo of the back is still to be looked at. */
 export const lacksBack = (view: BottleView) => {
   const { labels, backRead, appearance } = view.bottle;

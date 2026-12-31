@@ -1,7 +1,7 @@
 // Two devices and one account: app/src/social/sync.ts over the local database.
 import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';
-import { lacksBack } from '../../app/src/bottleLook.ts';
+import { isWaiting, lacksBack } from '../../app/src/bottleLook.ts';
 import { exampleBottles } from '../../app/src/examples.ts';
 import { openCollection, saveMemoryAndPublication } from '../../app/src/storage.ts';
 import { bringTo, openBase, sharedIn } from '../../app/src/social/sync.ts';
@@ -1083,4 +1083,15 @@ test('bringing a bottle takes its label behind, and that it was already looked a
   assert.deepEqual(await backOf(mine), [read.id, label.id, false]);
   const beta = (await mine.store.snapshot()).bottles.find(({ product }) => product.name === 'Beta');
   assert.deepEqual([beta.bottle.labels.back.id, beta.bottle.appearance.backLabel, lacksBack(beta)], [blank.id, undefined, false]);
+});
+
+test('on another device the bottle waits for its label, instead of being drawn as if it had none', async () => {
+  const { a, b, account } = await scanned('labelcoming');
+  await a.run();
+  const { own } = connect(d, account), seen = [];
+  await b.base.sync({ ...own, download: async (bucket, id) => { const view = await alfa(b); if (bucket === 'labels' && view) seen.push(isWaiting(view)); return undefined; } });
+  assert.deepEqual([seen, isWaiting(await alfa(b))], [[true], true]);
+  await b.run();
+  assert.equal(isWaiting(await alfa(b)), false);
+  assert.ok((await alfa(b)).bottle.appearance.label.blob);
 });

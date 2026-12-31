@@ -115,7 +115,8 @@ function bottleView(row: OwnBottle, current?: BottleView): BottleView {
     edition: { id: editionId, productId, name: row.edition ?? undefined, vintage: row.vintage ?? undefined },
     variant: { id: variantId, editionId, geometryId: geometry?.id, volume: row.volume ?? undefined, abv: row.abv ?? undefined },
     bottle: { addedAt: `${row.added_on}T12:00:00.000Z`, ...current?.bottle, id: row.id, variantId,
-      appearance: row.appearance ? Object.assign(look, ...labels) as Appearance : undefined },
+      appearance: row.appearance ? Object.assign(look, ...labels) as Appearance : undefined,
+      labelComing: row.appearance?.label && !('label' in labels[0]) ? true : undefined },
     geometry,
   };
 }
@@ -405,6 +406,7 @@ export async function openBase(person: string | null, name = person ? `bottleari
         await putEntry({ id: row.id, revision: row.revision! });
       } else {
         const current = state.bottles.get(row.id), view = bottleView(row, current), back = current?.bottle.labels?.back?.id;
+        if (missing.has(row.appearance?.label?.id ?? '')) view.bottle.labelComing = undefined; // Nobody has sent it.
         const had = current && bottleRow(current).appearance?.backLabel, lost = had && !row.appearance?.backLabel;
         // Nobody can read it better than from this photo: another device sent a look without it, and it goes up again.
         const good = lost && row.appearance && back && [...rows.values()].filter((photo) => photo.item_id === row.id && photo.kind === 'back' && !photo.removed).at(-1)?.id === back;
@@ -528,7 +530,7 @@ export async function openBase(person: string | null, name = person ? `bottleari
       if (blob) await exclusive(async () => {
         const view = (await readState()).bottles.get(id);
         if (!view || (await readEntries()).get(id)?.dirty) return;
-        await putBottle({ ...view, bottle: { ...view.bottle, appearance: { ...view.bottle.appearance, [side]: { ...place, blob } } } });
+        await putBottle({ ...view, bottle: { ...view.bottle, ...(side === 'label' && { labelComing: undefined }), appearance: { ...view.bottle.appearance, [side]: { ...place, blob } } } });
         result.changed = true;
       });
       step();
