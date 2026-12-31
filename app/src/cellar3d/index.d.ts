@@ -1,5 +1,5 @@
 export type CellarShape = 'bordeaux' | 'burgundy' | 'sparkling' | 'round' | 'square' | 'tall';
-export type CellarCategory = 'red' | 'white' | 'sparkling' | 'whisky' | 'rum' | 'gin' | 'tequila' | 'vodka' | 'brandy' | 'beer' | 'other';
+export type CellarCategory = 'red' | 'white' | 'sparkling' | 'sweet' | 'whisky' | 'rum' | 'gin' | 'tequila' | 'vodka' | 'brandy' | 'beer' | 'other';
 
 /** What was read from the real bottle. Fractions of its height; the label image is unrolled and `width` is the share of the body it covers seen from the front. */
 export type CellarLabel = { id?: string; blob: Blob; bottom: number; top: number; width: number; outline?: readonly (readonly (readonly [number, number])[])[] };
