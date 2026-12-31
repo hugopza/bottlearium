@@ -21,6 +21,7 @@ export function timeAgo(value: string, now = new Date()) {
 /** Month heading for a YYYY-MM-DD day. The year only shows when it is not the current one. */
 export function monthName(date: string, now = new Date()) {
   const month = new Date(`${date.slice(0, 7)}-15T12:00:00`);
+  if (Number.isNaN(month.getTime())) return date;
   const name = new Intl.DateTimeFormat('ca', { month: 'long' }).format(month);
   const year = month.getFullYear() === now.getFullYear() ? '' : ` ${month.getFullYear()}`;
   return name.charAt(0).toLocaleUpperCase('ca') + name.slice(1) + year;

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { displayDate } from '../src/model.ts';
+import { byMonth, monthName } from '../src/social/format.ts';
 
 test('the site is served with its protections, and only reaches the servers it needs', async () => {
   const { headers: [{ source, headers }] } = JSON.parse(await readFile(new URL('../vercel.json', import.meta.url), 'utf8'));
@@ -20,4 +22,12 @@ test('the site is served with its protections, and only reaches the servers it n
   assert.equal(project.length, 1);
   assert.match(project[0], /^https:\/\/[a-z]{20}\.supabase\.co$/);
   assert.deepEqual(hosts('connect-src'), ['https://tiles.openfreemap.org', 'https://photon.komoot.io', ...project]);
+});
+
+test('an impossible date never stops the page', () => {
+  for (const date of ['infinity', '12026-01-01', '', 'x']) {
+    assert.equal(displayDate(date), date);
+    assert.equal(typeof monthName(byMonth([{ date }])[0][0].date), 'string');
+  }
+  assert.equal(displayDate('2026-01-01'), '1 de gener del 2026');
 });
