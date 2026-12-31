@@ -26,6 +26,28 @@ create function private.is_fraction(value jsonb) returns boolean
 language sql immutable parallel safe set search_path = ''
 as $$ select case when jsonb_typeof(value) = 'number' then (value #>> '{}')::numeric between 0 and 1 else false end $$;
 
+-- One to 4 closed outlines, each of 3 to 96 points.
+create function private.is_outline(value jsonb) returns boolean
+language plpgsql immutable parallel safe set search_path = ''
+as $$
+declare
+  line jsonb;
+  point jsonb;
+begin
+  if jsonb_typeof(value) <> 'array' then return false; end if;
+  if jsonb_array_length(value) not between 1 and 4 then return false; end if;
+  for line in select * from jsonb_array_elements(value) loop
+    if jsonb_typeof(line) <> 'array' then return false; end if;
+    if jsonb_array_length(line) not between 3 and 96 then return false; end if;
+    for point in select * from jsonb_array_elements(line) loop
+      if jsonb_typeof(point) <> 'array' then return false; end if;
+      if jsonb_array_length(point) <> 2 or not (private.is_fraction(point -> 0) and private.is_fraction(point -> 1)) then return false; end if;
+    end loop;
+  end loop;
+  return true;
+end
+$$;
+
 create function private.is_appearance(value jsonb) returns boolean
 language plpgsql immutable parallel safe set search_path = ''
 as $$
@@ -34,13 +56,14 @@ declare
   point jsonb;
 begin
   if jsonb_typeof(value) <> 'object' or value - array['label', 'profile', 'glass', 'capsule', 'capsuleFrom'] <> '{}'
-    or octet_length(value::text) > 4096 then return false; end if;
+    or octet_length(value::text) > 10240 then return false; end if;
   if value ? 'label' then
-    if jsonb_typeof(label) <> 'object' or label - array['id', 'bottom', 'top', 'width'] <> '{}' then return false; end if;
+    if jsonb_typeof(label) <> 'object' or label - array['id', 'bottom', 'top', 'width', 'outline'] <> '{}' then return false; end if;
     if coalesce(label ->> 'id', '') !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' or not coalesce(
       private.is_fraction(label -> 'bottom') and private.is_fraction(label -> 'top') and private.is_fraction(label -> 'width'), false
     ) then return false; end if;
     if (label ->> 'bottom')::numeric >= (label ->> 'top')::numeric then return false; end if;
+    if label ? 'outline' and not private.is_outline(label -> 'outline') then return false; end if;
   end if;
   if value ? 'profile' then
     if jsonb_typeof(value -> 'profile') <> 'array' then return false; end if;

@@ -829,3 +829,45 @@ test('what another tab writes while this one was closed halfway is not lost eith
   assert.deepEqual(await titles(other), ['One', 'Two']);
   await settled(one, two, other);
 });
+
+test('the outline of a label reaches the other device, a copy and whoever sees the bottle; one that is too complex is simplified', async () => {
+  const id = await d.person('outlines'), other = await d.person('onlooker');
+  const { cleanAppearance } = await import('../../app/src/social/supabase.ts');
+  const outline = [[[0, 0.1], [1, 0], [0.9, 1]], [[0.2, 0.2], [0.4, 0.2], [0.3, 0.4]]];
+  const [a, b, guest] = [await device(id), await device(id), await device(null)];
+  const look = (lines) => ({ label: { ...image(), bottom: 0.1, top: 0.4, width: 1, outline: lines } });
+  const wine = bottle('Alfa', { appearance: look(outline) });
+  await guest.store.saveBottle(wine);
+  await bringTo(a.base, guest.base, []);
+  await a.run();
+  await b.run();
+  const outlineIn = async (it) => (await it.store.snapshot()).bottles.find(({ product }) => product.name === 'Alfa').bottle.appearance.label.outline;
+  for (const it of [a, b]) assert.deepEqual(await outlineIn(it), outline);
+  // Only the text is changed there, and only the outline here.
+  const view = (await b.store.snapshot()).bottles.find(({ product }) => product.name === 'Alfa');
+  await b.store.saveBottle({ ...view, product: { ...view.product, origin: 'Priorat' } });
+  await b.run();
+  const mine = (await a.store.snapshot()).bottles.find(({ product }) => product.name === 'Alfa');
+  await a.store.setAppearance(mine.bottle, { label: { ...mine.bottle.appearance.label, outline: outline.slice(0, 1) } });
+  for (const it of [a, b, a]) await it.run();
+  for (const it of [a, b]) assert.deepEqual(await outlineIn(it), outline.slice(0, 1));
+  await settled(a, b);
+  const [seen] = await connect(d, other).social.cellar(id);
+  assert.deepEqual([seen.product.origin, seen.bottle.appearance.label.outline], ['Priorat', outline.slice(0, 1)]);
+
+  // A square with 4 corners and 400 points more, five smaller ones, and nonsense.
+  const side = Array.from({ length: 101 }, (_, i) => i / 101);
+  const large = [...side.map((v) => [v, 0]), ...side.map((v) => [1, v]), ...side.map((v) => [1 - v, 1]), ...side.map((v) => [0, 1 - v])];
+  const small = Array.from({ length: 5 }, (_, i) => [[0, 0], [0.1 * (i + 1), 0], [0, 0.1]]);
+  const { label } = cleanAppearance(look([large, ...small, [[0, 0], [1, 1]], 'x', [[NaN, 0], [2, 0], [0, 0], [0, 3]]]));
+  assert.equal(label.outline.length, 4);
+  assert.equal(label.outline[0].length, 96);
+  for (const corner of [[0, 0], [1, 0], [1, 1], [0, 1]]) assert.ok(label.outline[0].some((point) => String(point) === String(corner)));
+  assert.deepEqual(label.outline.at(-1), [[1, 0], [0, 0], [0, 1]]);
+  assert.deepEqual(cleanAppearance({ label }).label, label);
+  for (const nothing of [undefined, null, 'x', [], [[]], [[[0, 0], [1, 1]]], [[[0, 0], [NaN, 1], [1, Infinity]]]]) assert.ok(!('outline' in cleanAppearance(look(nothing)).label));
+  await a.store.setAppearance((await a.store.snapshot()).bottles.find(({ product }) => product.name === 'Alfa').bottle, look([large, ...small]));
+  assert.deepEqual((await a.run()).failed, []);
+  await b.run();
+  assert.deepEqual((await outlineIn(b)).map((line) => line.length), [96, 3, 3, 3]);
+});

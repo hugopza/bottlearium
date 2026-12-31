@@ -110,6 +110,25 @@ async function shrinkImage(blob: Blob, side: number): Promise<Blob> {
 /** Long side in pixels. The originals of a bottle only have to let its owner recognise it and read its labels on another device. */
 export const imageSide = { memory: 1280, whole: 800, front: 1024, back: 1024, label: 640, avatar: 512 };
 
+type Point = [number, number];
+const triangle = ([ax, ay]: Point, [bx, by]: Point, [cx, cy]: Point) => Math.abs((bx - ax) * (cy - ay) - (cx - ax) * (by - ay)) / 2;
+const area = (line: Point[]) => Math.abs(line.reduce((sum, [x, y], i) => sum + x * line[(i + 1) % line.length][1] - line[(i + 1) % line.length][0] * y, 0)) / 2;
+/** Up to 4 outlines, the largest, of up to 96 points: those that change the shape the least are left out. As in private.is_outline. */
+function cleanOutline(outline: unknown, fraction: (value: number) => number): Point[][] | undefined {
+  if (!Array.isArray(outline)) return undefined;
+  const lines = outline.flatMap((line): Point[][] => {
+    if (!Array.isArray(line)) return [];
+    const points = line.filter((point) => Array.isArray(point) && point.length === 2 && point.every(Number.isFinite)).map(([x, y]): Point => [fraction(x), fraction(y)]);
+    while (points.length > 96) {
+      const sizes = points.map((point, i) => triangle(points.at(i - 1)!, point, points[(i + 1) % points.length]));
+      points.splice(sizes.indexOf(Math.min(...sizes)), 1);
+    }
+    return area(points) > 0 ? [points] : [];
+  });
+  const largest = [...lines].sort((a, b) => area(b) - area(a)).slice(0, 4);
+  return lines.length ? lines.filter((line) => largest.includes(line)) : undefined;
+}
+
 /** Keeps the parts the database accepts, so a doubtful reading never stops the bottle from being saved. */
 export function cleanAppearance({ label, profile, glass, capsule, capsuleFrom }: Appearance): AppearanceRow | undefined {
   const fraction = (value: number) => Math.round(Math.min(1, Math.max(0, value)) * 10000) / 10000;
@@ -125,7 +144,8 @@ export function cleanAppearance({ label, profile, glass, capsule, capsuleFrom }:
     });
   }
   if (label && [label.bottom, label.top, label.width].every(Number.isFinite)) {
-    const place = { id: label.id, bottom: fraction(label.bottom), top: fraction(label.top), width: fraction(label.width) };
+    const outline = cleanOutline(label.outline, fraction);
+    const place = { id: label.id, bottom: fraction(label.bottom), top: fraction(label.top), width: fraction(label.width), ...(outline && { outline }) };
     if (place.bottom < place.top) result.label = place;
   }
   return Object.values(result).some((value) => value !== undefined) ? result : undefined;

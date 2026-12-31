@@ -385,13 +385,17 @@ test('whoever sees the bottle sees how it looks, and only well-formed values are
   const id = uuid();
   const label = { id: uuid(), bottom: 0.1, top: 0.5, width: 1 };
   const save = (appearance) => saveBottle(author, { id, name: 'Look', appearance });
-  for (const good of [{}, { profile: [[0, 0.12], [1, 0.04]], capsule: '#ffffff', capsuleFrom: 0.8 }, { label }]) await save(good);
+  const square = [[0, 0], [1, 0], [1, 1], [0, 1]], most = Array.from({ length: 96 }, (_, i) => [0.1234, +(i / 96).toFixed(4)]);
+  const full = { profile: Array.from({ length: 64 }, () => [0.1234, 0.1234]), glass: '#ffffff', capsule: '#ffffff', capsuleFrom: 0.1234 };
+  for (const good of [{ label: { ...label, outline: [square, [[0, 0], [1, 0], [0.5, 1]]] } }, { ...full, label: { ...label, outline: [most, most, most, most] } }, {}, { profile: [[0, 0.12], [1, 0.04]], capsule: '#ffffff', capsuleFrom: 0.8 }, { label }]) await save(good);
   for (const bad of [
     [], 'x', { extra: 1 }, { glass: 'red' }, { glass: '#FFF' }, { glass: null }, { capsule: 3 }, { capsuleFrom: 2 }, { capsuleFrom: '0.5' },
     { profile: [] }, { profile: [[0, 0]] }, { profile: [[0, 0], [1]] }, { profile: [[0, 0], [1, 5]] }, { profile: [[0, 0], [1, '1']] }, { profile: {} },
     { profile: Array.from({ length: 65 }, () => [0.5, 0.5]) }, { label: 'x' }, { label: null }, { label: { ...label, id: '../x' } },
     { label: { ...label, bottom: 0.6 } }, { label: { ...label, url: 'x' } }, { picture: { id: label.id } }, { label: { id: label.id } },
-    { profile: [[0, 0], [1, Number(`0.${'1'.repeat(15)}`)]], glass: 'x'.repeat(5000) },
+    ...[null, 'x', {}, [], [[]], ['x'], [null], [square.slice(0, 2)], [[...square, [0.5]]], [[...square, [0.5, 0.5, 0.5]]], [[...square, [0.5, 1.1]]], [[...square, [-0.1, 0]]],
+      [[...square, ['0', 0]]], [[...square, [null, 0]]], [square, square, square, square, square], [[...most, [0, 0]]]].map((outline) => ({ label: { ...label, outline } })),
+    { profile: Array.from({ length: 64 }, () => [Number(`0.${'1'.repeat(16)}`), 0]), label: { ...label, outline: Array.from({ length: 4 }, () => most.map(() => [Number(`0.${'1'.repeat(16)}`), 0])) } },
   ]) await assert.rejects(save(bad), { code: '23514' }, JSON.stringify(bad).slice(0, 80));
 });
 
