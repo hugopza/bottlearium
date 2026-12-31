@@ -1,8 +1,24 @@
 import { createContext, useContext } from 'react';
+import type { ReactNode } from 'react';
 import type { CollectionStore } from '../storage.ts';
 import type { SocialApi } from './api.ts';
 
+/** What Account.tsx gives to the app when a server is configured. */
+export type AccountPart = {
+  store: CollectionStore;
+  /** The network of who is signed in. Without it, nobody is: everything stays in this browser. */
+  api?: SocialApi;
+  /** The only way to take a photo away from a bottle or a memory. */
+  removePhotos: (id: string, ids: string[]) => Promise<void>;
+  /** Called when something arrives from another device. */
+  watch: (refresh: () => Promise<void>) => (() => void) | undefined;
+  /** Its own pages, under #/perfil/. */
+  page: (id: string) => ReactNode;
+};
+
 export type Session = {
+  /** Undefined when no server is configured. */
+  account?: AccountPart;
   api: SocialApi;
   store: CollectionStore;
   collection: Awaited<ReturnType<CollectionStore['snapshot']>>;

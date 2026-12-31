@@ -1,7 +1,7 @@
 import { bottleMatch } from '../model.ts';
 import type { Appearance, Bottle, BottleView, GeometryFamily, Memory, Photo, Sharing } from '../model.ts';
 import { DuplicateBottleError, openCollection, samePictures, saveMemoryAndPublication } from '../storage.ts';
-import { cleanAppearance, isId, ServerError } from './supabase.ts';
+import { cleanAppearance, isId, labelSides, ServerError } from './supabase.ts';
 import type { OwnBottle, OwnMemory, PhotoKind, PhotoRow, Server } from './supabase.ts';
 
 // Each person has a collection of their own on this device, and so has nobody. What is written without anybody signed in stays in
@@ -96,16 +96,20 @@ function memoryRow(memory: Memory, sharing: Sharing | null): OwnMemory {
 /** The text of the server over what is here. The images stay as they are. */
 function bottleView(row: OwnBottle, current?: BottleView): BottleView {
   const productId = current?.product.id ?? `${row.id}-product`, editionId = current?.edition.id ?? `${row.id}-edition`;
-  const variantId = current?.variant.id ?? `${row.id}-variant`, label = current?.bottle.appearance?.label;
+  const variantId = current?.variant.id ?? `${row.id}-variant`;
   const geometry: GeometryFamily | undefined = !row.shape ? undefined
     : current?.geometry?.shape === row.shape ? current.geometry : { id: `family-${row.shape}`, shape: row.shape };
-  const { label: place, ...look } = row.appearance ?? {};
+  const { label: _, backLabel: __, ...look } = row.appearance ?? {};
+  const labels = labelSides.map((side) => {
+    const place = row.appearance?.[side], label = current?.bottle.appearance?.[side];
+    return place && label?.id === place.id ? { [side]: { ...place, blob: label.blob } } : {};
+  });
   return {
     product: { id: productId, name: row.name, producer: row.producer ?? undefined, category: row.category ?? undefined, origin: row.origin ?? undefined },
     edition: { id: editionId, productId, name: row.edition ?? undefined, vintage: row.vintage ?? undefined },
     variant: { id: variantId, editionId, geometryId: geometry?.id, volume: row.volume ?? undefined, abv: row.abv ?? undefined },
     bottle: { addedAt: `${row.added_on}T12:00:00.000Z`, ...current?.bottle, id: row.id, variantId,
-      appearance: row.appearance ? { ...look, ...(place && label?.id === place.id && { label: { ...place, blob: label.blob } }) } : undefined },
+      appearance: row.appearance ? Object.assign(look, ...labels) as Appearance : undefined },
     geometry,
   };
 }
@@ -134,7 +138,10 @@ function merge<T extends Item>(mine: T, there: T | undefined, { revision, parts 
 
 /** The collection of one person on this device, or of nobody. Use only its `store`: that is how changes are noticed. */
 export async function openBase(person: string | null, name = person ? `bottlearium-${person}` : 'bottlearium') {
-  const store = await openCollection(name);
+  const store = await openCollection(name, !person);
+  /** Told of each change that the person makes. */
+  const listeners = new Set<() => void>();
+  const tell = () => { for (const listener of listeners) listener(); };
   const raw = {
     snapshot: store.snapshot.bind(store), saveBottle: store.saveBottle.bind(store), setAppearance: store.setAppearance.bind(store),
     setFavorites: store.setFavorites.bind(store), saveScan: store.saveScan.bind(store), saveMemory: store.saveMemory.bind(store),
@@ -177,7 +184,7 @@ export async function openBase(person: string | null, name = person ? `bottleari
     const marks: Marks = new Map([[favoritesId, { text: favorites.join() }]]);
     for (const [id, view] of bottles) {
       const { appearance, ...text } = bottleRow(view);
-      const photos = [...Object.values(photosOf(view.bottle)), view.bottle.appearance?.label].flatMap((photo) => photo?.id ?? []);
+      const photos = [...Object.values(photosOf(view.bottle)), ...labelSides.map((side) => view.bottle.appearance?.[side])].flatMap((photo) => photo?.id ?? []);
       marks.set(id, { text: JSON.stringify(text), look: JSON.stringify(appearance), photos });
     }
     for (const [id, memory] of memories) {
@@ -217,7 +224,7 @@ export async function openBase(person: string | null, name = person ? `bottleari
     await recover();
     const state = await readState(), before = marksOf(state);
     await write('notes', (notes) => { notes.put({ id: 'changing', before }); });
-    try { return await work(state); } finally { await noteChanges(before); }
+    try { return await work(state); } finally { await noteChanges(before); tell(); }
   });
   /** The bottle that took its place, for a form that was open meanwhile. */
   const current = (view: BottleView, { aliases }: State) => ({ ...view, bottle: { ...view.bottle, id: aliases.get(view.bottle.id) ?? view.bottle.id } });
@@ -313,10 +320,8 @@ export async function openBase(person: string | null, name = person ? `bottleari
 
     await exclusive(async () => {
       await recover();
-      const { bottles, memories } = await readState(), entries = await readEntries();
-      // The examples have ids of their own. One becomes a bottle of the person when it is changed or has a memory.
-      const used = new Set([...entries.keys(), ...[...memories.values()].filter(({ id }) => isId(id)).map(({ bottleId }) => bottleId)]);
-      // Added on both, or an example that another device already made its own: the same bottle takes the id of the server.
+      const { bottles } = await readState(), entries = await readEntries();
+      // Added on both: the same bottle takes the id of the server.
       for (const row of remote.bottles) {
         if (bottles.has(row.id) || entries.get(row.id)?.removed) continue;
         const twin = [...bottles.values()].find(({ bottle }) => !there.bottle.has(bottle.id) && bottleMatch(bottleView(row), bottles.get(bottle.id)!) === 'exact');
@@ -325,7 +330,6 @@ export async function openBase(person: string | null, name = person ? `bottleari
         await rename(twin.bottle.id, row.id, entry && { ...entry, revision: 0 });
         bottles.delete(twin.bottle.id);
       }
-      for (const id of bottles.keys()) if (!isId(id) && used.has(id)) await rename(id, crypto.randomUUID());
     });
 
     // Deleted here.
@@ -468,11 +472,11 @@ export async function openBase(person: string | null, name = person ? `bottleari
 
     // Files, one by one: a failed one stops nothing else, and is tried again the next time.
     const state = await readState(), here = rowsOf(state);
-    const labels = [...state.bottles.values()].flatMap(({ bottle: { id, appearance } }) => appearance?.label && isId(id) ? [{ id, label: appearance.label }] : []);
-    const labelThere = new Map(remote.bottles.map(({ id, appearance }) => [id, appearance?.label?.id]));
+    const labels = [...state.bottles.values()].flatMap(({ bottle: { id, appearance } }) => isId(id) ? labelSides.flatMap((side) => appearance?.[side] ? [{ id, side, label: appearance[side] }] : []) : []);
+    const labelThere = new Map(remote.bottles.map(({ id, appearance }) => [id, appearance]));
     const uploads = [
       ...here.filter((row) => rows.has(key(row)) && (!known.has(key(row)) || missing.has(row.id))).map(({ photo, kind }) => ({ bucket: 'photos' as const, photo, kind })),
-      ...labels.filter(({ id, label }) => there.bottle.get(id)?.appearance?.label?.id === label.id && (labelThere.get(id) !== label.id || missing.has(label.id)))
+      ...labels.filter(({ id, side, label }) => there.bottle.get(id)?.appearance?.[side]?.id === label.id && (labelThere.get(id)?.[side]?.id !== label.id || missing.has(label.id)))
         .map(({ label }) => ({ bucket: 'labels' as const, photo: label as Photo, kind: 'label' as const })),
     ];
     const local = new Set(here.map(key)), latest = new Map([...rows.values()].filter(({ removed }) => !removed).map((row) => [`${row.item_id} ${row.kind}`, row.id]));
@@ -482,8 +486,10 @@ export async function openBase(person: string | null, name = person ? `bottleari
       const view = state.bottles.get(row.item_id);
       return view && !photosOf(view.bottle)[row.kind] && latest.get(`${row.item_id} ${row.kind}`) === row.id;
     });
-    const wanted = [...there.bottle.values()].flatMap(({ id, appearance }) => appearance?.label && !missing.has(appearance.label.id)
-      && state.bottles.has(id) && state.bottles.get(id)!.bottle.appearance?.label?.id !== appearance.label.id ? [{ id, place: appearance.label }] : []);
+    const wanted = [...there.bottle.values()].flatMap(({ id, appearance }) => labelSides.flatMap((side) => {
+      const place = appearance?.[side], view = state.bottles.get(id);
+      return place && !missing.has(place.id) && view && view.bottle.appearance?.[side]?.id !== place.id ? [{ id, side, place }] : [];
+    }));
     const unsent = new Set<string>();
     let done = 0;
     const step = () => onProgress?.(++done, uploads.length + downloads.length + wanted.length);
@@ -512,12 +518,12 @@ export async function openBase(person: string | null, name = person ? `bottleari
       });
       step();
     }
-    for (const { id, place } of wanted) {
+    for (const { id, side, place } of wanted) {
       const blob = await server.download('labels', place.id);
       if (blob) await exclusive(async () => {
         const view = (await readState()).bottles.get(id);
         if (!view || (await readEntries()).get(id)?.dirty) return;
-        await putBottle({ ...view, bottle: { ...view.bottle, appearance: { ...view.bottle.appearance, label: { ...place, blob } } as Appearance } });
+        await putBottle({ ...view, bottle: { ...view.bottle, appearance: { ...view.bottle.appearance, [side]: { ...place, blob } } } });
         result.changed = true;
       });
       step();
@@ -533,7 +539,13 @@ export async function openBase(person: string | null, name = person ? `bottleari
       // Of a bottle, any slot will do: it only matters that it is an original.
       await notePhotos(ids.map((photo) => photoRow(item, photo, bottles.has(item) ? 'whole' : 'memory', 0, true)));
       await setPhotos(item, (photos) => { for (const id of ids) photos.delete(id); });
+      tell();
     }),
+    /** After each change, to sync it. Returns the function that stops listening. */
+    onChange(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
     /** How many changes and photos the account does not have yet. Works offline; read it before signing out or deleting the account. */
     async pending() {
       await exclusive(recover);

@@ -64,7 +64,7 @@ begin
   folder := split_part(path, '/', 1)::uuid;
   return folder = auth.uid() or (private.can_view_profile(folder) and exists (
     select from public.bottles where owner_id = folder
-      and appearance #>> '{label,id}' = split_part(path, '/', 2)));
+      and (appearance #>> '{label,id}' = split_part(path, '/', 2) or appearance #>> '{backLabel,id}' = split_part(path, '/', 2))));
 exception when invalid_text_representation then
   return false;
 end

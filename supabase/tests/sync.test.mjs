@@ -34,7 +34,7 @@ async function contents({ store }) {
   const rank = bottles.filter(({ bottle }) => bottle.favorite !== undefined).sort((a, b) => a.bottle.favorite - b.bottle.favorite);
   return {
     bottles: bottles.filter(({ bottle: { id } }) => own(id)).map((view) => [view, view.bottle]).map(([view, { photo, labels, appearance }]) => [view.product.name, view.product.category,
-      view.edition.vintage, view.variant.volume, photo?.id, labels?.front?.id, labels?.back?.id, appearance?.label?.id, appearance?.glass, rank.indexOf(view)]).sort(),
+      view.edition.vintage, view.variant.volume, photo?.id, labels?.front?.id, labels?.back?.id, appearance?.label?.id, appearance?.backLabel?.id, appearance?.glass, rank.indexOf(view)]).sort(),
     memories: memories.filter(({ id }) => own(id)).map(({ id, title, place, photos }) => {
       const publication = publications.find(({ memoryId }) => memoryId === id);
       return [id, title, place.exact, photos.map((photo) => photo.id), publication?.sharing, publication?.content.location];
@@ -59,13 +59,18 @@ const settled = async (...devices) => {
 
 async function fill(it) {
   const front = image();
-  const wine = bottle('Alfa', { photo: image(), labels: { front, back: image() }, favorite: 1, appearance: { label: { ...image(), bottom: 0.1, top: 0.4, width: 1 }, glass: '#abcdef' } });
+  const wine = bottle('Alfa', { photo: image(), labels: { front, back: image() }, favorite: 1, appearance: { label: { ...image(), bottom: 0.1, top: 0.4, width: 1 }, backLabel: { ...image(), bottom: 0.1, top: 0.3, width: 0.8 }, glass: '#abcdef' } });
   const rum = bottle('Beta', { favorite: 0 });
   await it.store.saveBottle(wine);
   await it.store.saveBottle(rum);
   const shared = await it.remember(memory(wine.bottle.id, { title: 'Shared', photos: [front, image()] }), region);
   const diary = await it.remember(memory(rum.bottle.id, { title: 'Diary' }));
-  await it.remember(memory(exampleBottles[0].bottle.id, { title: 'On an example' }));
+  // Only the collection of nobody has the examples.
+  const { product, edition, variant } = exampleBottles[0], own = bottle(product.name);
+  const there = (await it.store.snapshot()).bottles.some(({ bottle: { id } }) => id === exampleBottles[0].bottle.id);
+  assert.equal(there, it.base.person === null);
+  if (!there) await it.store.saveBottle({ ...own, product: { ...product, id: own.product.id }, edition: { ...edition, id: own.edition.id, productId: own.product.id }, variant: { ...variant, id: own.variant.id, editionId: own.edition.id } });
+  await it.remember(memory(there ? exampleBottles[0].bottle.id : own.bottle.id, { title: 'On an example' }));
   return { wine, rum, shared, diary };
 }
 /** Once it has a memory, it is one more bottle of the person. */
@@ -74,7 +79,7 @@ const example = exampleBottles[0].product.name;
 test('a new phone gets everything, however often either side is cut short', async () => {
   const [old, phone, account] = await pair('moving');
   const { shared } = await fill(old);
-  assert.equal(await old.pending(), 11); // Two bottles, three memories, the favourites and five images.
+  assert.equal(await old.pending(), 13); // Three bottles, three memories, the favourites and six images.
   for (const it of [old, phone]) {
     for (let cutAfter = 1; ; cutAfter += 1) {
       try { await it.run({ cutAfter }); break; } catch (error) { if (cutAfter > 60) throw error; }
@@ -90,7 +95,7 @@ test('a new phone gets everything, however often either side is cut short', asyn
   assert.equal(bottles.filter(({ product }) => product.name === exampleBottles[0].product.name).length, 1);
   const { rows: [count] } = await d.db.query(`select (select count(*)::int from bottles where owner_id = $1) as bottles,
     (select count(*)::int from storage.objects where starts_with(name, $1::text)) as files`, [account]);
-  assert.deepEqual(count, { bottles: 3, files: 5 });
+  assert.deepEqual(count, { bottles: 3, files: 6 });
 });
 
 test('changes and deletions made offline survive closing the app, are counted, and nothing deleted returns', async () => {
@@ -828,6 +833,35 @@ test('what another tab writes while this one was closed halfway is not lost eith
   await other.run();
   assert.deepEqual(await titles(other), ['One', 'Two']);
   await settled(one, two, other);
+});
+
+test('the label behind goes up, comes down, is replaced alone, and others see it without the original photo', async () => {
+  const [a, b, id] = await pair('behind'), other = await d.person('behindonlooker');
+  const { wine } = await fill(a);
+  const { label, backLabel } = wine.bottle.appearance;
+  await a.run();
+  await b.run();
+  const lookIn = async (it) => (await it.store.snapshot()).bottles.find(({ product }) => product.name === 'Alfa').bottle;
+  assert.deepEqual([(await lookIn(b)).appearance.label.id, (await lookIn(b)).appearance.backLabel.id], [label.id, backLabel.id]);
+  assert.ok((await lookIn(b)).appearance.backLabel.blob instanceof Blob);
+  // The text changes there and the label behind here, by one with an outline.
+  const view = (await b.store.snapshot()).bottles.find(({ product }) => product.name === 'Alfa');
+  await b.store.saveBottle({ ...view, product: { ...view.product, origin: 'Priorat' } });
+  await b.run();
+  const next = { ...image(), bottom: 0.2, top: 0.5, width: 0.7, outline: [[[0, 0], [1, 0], [0.5, 1]]] };
+  await a.store.setAppearance((await lookIn(a)), { ...(await lookIn(a)).appearance, backLabel: next });
+  assert.ok(await a.pending() >= 2);
+  for (const it of [a, b, a]) await it.run();
+  for (const it of [a, b]) assert.deepEqual([(await lookIn(it)).appearance.label.id, (await lookIn(it)).appearance.backLabel.id, (await lookIn(it)).appearance.backLabel.outline], [label.id, next.id, next.outline]);
+  await settled(a, b);
+  const seen = (await connect(d, other).social.cellar(id)).find(({ product }) => product.name === 'Alfa').bottle;
+  assert.deepEqual([seen.appearance.label.id, seen.appearance.backLabel.id, seen.labels, seen.photo], [label.id, next.id, undefined, undefined]);
+  // The one that was replaced is no longer used by anything, so nobody else can read it and it is cleaned.
+  const names = async (as) => (await d.rows(as, "select name from storage.objects where bucket_id = 'labels' and starts_with(name, $1)", [id])).map(({ name }) => name.split('/')[1]);
+  assert.ok(!(await names(other)).includes(backLabel.id) && (await names(other)).includes(next.id));
+  await d.db.exec("update storage.objects set created_at = now() - interval '2 days'");
+  await connect(d, id).removeUnusedFiles();
+  assert.deepEqual((await names(id)).sort(), [label.id, next.id].sort());
 });
 
 test('the outline of a label reaches the other device, a copy and whoever sees the bottle; one that is too complex is simplified', async () => {

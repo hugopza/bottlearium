@@ -80,7 +80,7 @@ export function MoreMenu({ label, className = 'plain-button', items = [], report
   label: string; className?: string; items?: SheetItem[];
   report?: { personId: string } | { postId: string } | { commentId: string }; block?: { person: PersonRef; done: () => void };
 }) {
-  const { api, notify } = useSession();
+  const { account, api, notify } = useSession();
   const [open, setOpen] = useState<'menu' | 'report' | 'block'>();
   const working = useRef(false);
   const close = () => setOpen(undefined);
@@ -101,7 +101,7 @@ export function MoreMenu({ label, className = 'plain-button', items = [], report
       ...(block ? [{ label: `Bloqueja ${block.person.name}`, danger: true, onSelect: () => setOpen('block') }] : []),
     ]} />}
     {open === 'report' && <Sheet key="report" title="Per què ho denuncies?" onClose={close} items={reasons.map((reason) => ({
-      label: reason, onSelect: () => void attempt(() => api.report(report!, reason), () => notify('Denúncia desada en aquest navegador.')),
+      label: reason, onSelect: () => void attempt(() => api.report(report!, reason), () => notify(account?.api ? 'Denúncia enviada.' : 'Denúncia desada en aquest navegador.')),
     }))} />}
     {open === 'block' && <Sheet key="block" title={`No veuràs res de ${block!.person.name} i no et podrà seguir.`} onClose={close} items={[{
       label: 'Bloqueja', danger: true, onSelect: () => void attempt(() => api.block(block!.person.id), block!.done),

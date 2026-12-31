@@ -1,0 +1,48 @@
+.login { position: fixed; inset: 0; z-index: 30; overflow: auto; display: grid; align-items: end; color: #f6efe4;
+  background: linear-gradient(#0006, #0000 25% 40%, #15100cd9 68%, #15100c 84%), url(/login.webp) 50% 0 / max(82.2dvh, 100vw) auto no-repeat #15100c; }
+/* On a wide screen, the arch and the shelves instead of the ceiling. */
+@media (min-aspect-ratio: 1/1) { .login { background-position: 50% 0, 50% 42%; } }
+.login > div { width: min(100%, 420px); margin: 0 auto; padding: 24px 28px calc(46px + env(safe-area-inset-bottom)); text-align: center; }
+.login > div > svg { display: block; height: 104px; margin: 0 auto 14px; }
+.login h1 { color: inherit; font-size: 2.5rem; }
+.login p { margin: 8px 0 30px; opacity: .8; }
+.login [role="alert"] { margin: -14px 0 18px; color: #ffc9b8; opacity: 1; }
+.login button { width: 100%; min-height: 48px; border: 0; border-radius: 24px; font-size: .97rem; font-weight: 600; }
+.login button:active { opacity: .7; }
+.login-button { display: flex; align-items: center; justify-content: center; gap: 10px; background: #f6efe4; color: #20261f; }
+.login-guest { margin-top: 6px; margin-bottom: -18px; background: none; color: inherit; }
+
+.new-profile { max-width: 446px; margin: 0 auto; padding: max(28px, env(safe-area-inset-top)) 26px 40px; }
+.new-profile .back-link { margin-left: -20px; border: 0; background: none; }
+.new-profile form { gap: 0; margin-top: 18px; }
+.new-profile h1 { color: var(--ink); font-size: 2.12rem; }
+.new-profile form > p { margin: 10px 0 28px; color: var(--muted); }
+.new-profile .face { margin: 0 auto 8px; }
+.new-profile label { margin-top: 16px; font-weight: 400; }
+.new-profile :is(input, .alias-field) { min-height: 50px; border-radius: 14px; }
+.new-profile form > [role="alert"] { margin: 14px 0 0; color: var(--danger); }
+.new-profile .button { margin-top: 26px; min-height: 48px; border-radius: 24px; }
+.alias-field { display: flex; align-items: center; padding: 0 15px 0 13px; background: var(--field); color: var(--ink); font-size: 1rem; }
+.alias-field:focus-within { background: var(--white); box-shadow: 0 0 0 2px var(--green); }
+.alias-field input, .alias-field input:focus { flex: 1; padding: 0; background: none; box-shadow: none; }
+.alias-field output { color: var(--green); font-size: .85rem; font-weight: 600; }
+.alias-field .taken { color: var(--danger); }
+
+.bring { display: grid; gap: 14px; }
+.bring h1 { margin: 0; }
+.bring fieldset { min-width: 0; margin: 8px 0 0; padding: 0; border: 0; }
+.bring legend { padding: 0; margin-bottom: 4px; font: 400 1.38rem/1.2 var(--serif); }
+.bring ul { margin: 8px 0 0; padding: 0; list-style: none; }
+.bring li + li, .account li + li { border-top: 1px solid var(--line); }
+.bring label { display: flex; gap: 13px; padding: 13px 0; cursor: pointer; }
+.bring label input { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--green); }
+.bring label span { min-width: 0; display: grid; gap: 2px; overflow-wrap: anywhere; }
+.bring .comment { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; color: var(--ink); }
+
+.account ul { margin: 12px 0 0; padding: 0; list-style: none; }
+.account li > * { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 54px; padding: 0; border: 0; background: none; text-align: left; }
+.account .delete { color: var(--danger); }
+.account .switch { gap: 16px; margin: 14px 0 20px; }
+.account .switch input { flex: none; }
+.blocked .person-copy { flex: 1; }
+.account-link { margin-top: 14px; }

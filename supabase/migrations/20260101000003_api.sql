@@ -529,8 +529,9 @@ language sql stable security definer set search_path = ''
 as $$
   select 'photos', avatar_id::text from public.profiles where id = auth.uid() and avatar_id is not null
   union select 'photos', id::text from public.photos where owner_id = auth.uid() and not removed
-  union select 'labels', appearance #>> '{label,id}' from public.bottles
-    where owner_id = auth.uid() and appearance #>> '{label,id}' is not null
+  union select 'labels', label from public.bottles
+    cross join lateral (values (appearance #>> '{label,id}'), (appearance #>> '{backLabel,id}')) as labels (label)
+    where owner_id = auth.uid() and label is not null
 $$;
 create function private.my_missing_files() returns jsonb
 language sql stable security definer set search_path = ''

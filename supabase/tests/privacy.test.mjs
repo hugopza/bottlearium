@@ -50,12 +50,12 @@ beforeEach(async () => {
   }
   await d.call(requester, 'follow_person', { person: author });
   await d.call(author, 'block_person', { person: blocked });
-  photos = { original: uuid(), shared: uuid(), unshared: uuid(), label: uuid() };
+  photos = { original: uuid(), shared: uuid(), unshared: uuid(), label: uuid(), backLabel: uuid() };
   for (const id of [photos.original, photos.shared, photos.unshared]) await store('photos', `${author}/${id}`);
-  await store('labels', `${author}/${photos.label}`);
+  for (const id of [photos.label, photos.backLabel]) await store('labels', `${author}/${id}`);
   bottle = await saveBottle(author, {
     id: uuid(), name: 'Clos', producer: 'Celler', vintage: '2020',
-    appearance: { label: { id: photos.label, bottom: 0.1, top: 0.4, width: 0.9 }, glass: '#102030' },
+    appearance: { label: { id: photos.label, bottom: 0.1, top: 0.4, width: 0.9 }, backLabel: { id: photos.backLabel, bottom: 0.1, top: 0.3, width: 0.8 }, glass: '#102030' },
   });
   await addPhotos(author, bottle, [photos.original], 'whole');
 });
@@ -290,8 +290,8 @@ test('a photo file follows its post; the original of the bottle never leaves its
   // The app offers the front photo of the bottle as the first photo of the memory.
   const post = await share({ photo_ids: [photos.original, photos.shared] });
   assert.deepEqual(post.photo_ids, [photos.shared]);
-  assert.equal((await files(author)).length, 4);
-  assert.deepEqual((await files(follower)).sort(), [path(photos.shared), path(photos.label)].sort());
+  assert.equal((await files(author)).length, 5);
+  assert.deepEqual((await files(follower)).sort(), [path(photos.shared), path(photos.label), path(photos.backLabel)].sort());
   for (const id of [requester, stranger, blocked, visitor]) assert.deepEqual(await files(id), []);
   // Neither if it becomes the bottle's photo after being shared, nor as an avatar.
   await d.call(author, 'update_profile', { changes: { avatarId: photos.original } });
@@ -357,7 +357,7 @@ test('every function a person can call checks who they believe to be', async () 
 
 test('nobody reaches a file by naming it in their own post or bottle', async () => {
   const mine = await saveBottle(stranger, { id: uuid(), name: 'Trap',
-    appearance: { label: { id: photos.label, bottom: 0, top: 1, width: 1 } } });
+    appearance: { label: { id: photos.label, bottom: 0, top: 1, width: 1 }, backLabel: { id: photos.backLabel, bottom: 0, top: 1, width: 1 } } });
   await addPhotos(stranger, mine, [photos.original], 'whole');
   await addMemory(stranger, mine, { photo_ids: [photos.shared, photos.original], audience: 'public', precision: 'none' });
   assert.deepEqual(await files(stranger), []);
@@ -373,7 +373,7 @@ test('files can only be added and removed in the own folder', async () => {
   await assert.rejects(add(visitor, 'photos', `${author}/${uuid()}`), denied);
   await d.rows(follower, 'delete from storage.objects');
   await d.rows(author, `update storage.objects set name = 'x'`);
-  assert.equal((await files(author)).length, 4);
+  assert.equal((await files(author)).length, 5);
   const { rows } = await d.db.query('select public, file_size_limit::int as size, allowed_mime_types as types from storage.buckets order by id');
   assert.deepEqual(rows, [{ public: false, size: 262144, types: ['image/jpeg'] }, { public: false, size: 1048576, types: ['image/jpeg'] }]);
 });
@@ -387,15 +387,18 @@ test('whoever sees the bottle sees how it looks, and only well-formed values are
   const save = (appearance) => saveBottle(author, { id, name: 'Look', appearance });
   const square = [[0, 0], [1, 0], [1, 1], [0, 1]], most = Array.from({ length: 96 }, (_, i) => [0.1234, +(i / 96).toFixed(4)]);
   const full = { profile: Array.from({ length: 64 }, () => [0.1234, 0.1234]), glass: '#ffffff', capsule: '#ffffff', capsuleFrom: 0.1234 };
-  for (const good of [{ label: { ...label, outline: [square, [[0, 0], [1, 0], [0.5, 1]]] } }, { ...full, label: { ...label, outline: [most, most, most, most] } }, {}, { profile: [[0, 0.12], [1, 0.04]], capsule: '#ffffff', capsuleFrom: 0.8 }, { label }]) await save(good);
+  for (const good of [{ label: { ...label, outline: [square, [[0, 0], [1, 0], [0.5, 1]]] } }, ...['label', 'backLabel'].map((side) => ({ ...full, [side]: { ...label, outline: [most, most, most, most] } })),
+    { ...full, label: { ...label, outline: [most, most, most, most] }, backLabel: { ...label, id: uuid(), outline: [most, most, most, most] } }, {}, { profile: [[0, 0.12], [1, 0.04]], capsule: '#ffffff', capsuleFrom: 0.8 }, { label }]) await save(good);
   for (const bad of [
     [], 'x', { extra: 1 }, { glass: 'red' }, { glass: '#FFF' }, { glass: null }, { capsule: 3 }, { capsuleFrom: 2 }, { capsuleFrom: '0.5' },
     { profile: [] }, { profile: [[0, 0]] }, { profile: [[0, 0], [1]] }, { profile: [[0, 0], [1, 5]] }, { profile: [[0, 0], [1, '1']] }, { profile: {} },
-    { profile: Array.from({ length: 65 }, () => [0.5, 0.5]) }, { label: 'x' }, { label: null }, { label: { ...label, id: '../x' } },
+    { profile: Array.from({ length: 65 }, () => [0.5, 0.5]) }, { label: 'x' }, { label: null }, { backLabel: 'x' }, { backLabel: null }, { backLabel: { ...label, id: '../x' } }, { backLabel: { ...label, bottom: 0.6 } }, { backLabel: { ...label, photo: label.id } },
+    { backLabel: { ...label, outline: [square.slice(0, 2)] } }, { label, backLabel: { id: label.id } }, { label: { ...label, id: '../x' } },
     { label: { ...label, bottom: 0.6 } }, { label: { ...label, url: 'x' } }, { picture: { id: label.id } }, { label: { id: label.id } },
     ...[null, 'x', {}, [], [[]], ['x'], [null], [square.slice(0, 2)], [[...square, [0.5]]], [[...square, [0.5, 0.5, 0.5]]], [[...square, [0.5, 1.1]]], [[...square, [-0.1, 0]]],
       [[...square, ['0', 0]]], [[...square, [null, 0]]], [square, square, square, square, square], [[...most, [0, 0]]]].map((outline) => ({ label: { ...label, outline } })),
-    { profile: Array.from({ length: 64 }, () => [Number(`0.${'1'.repeat(16)}`), 0]), label: { ...label, outline: Array.from({ length: 4 }, () => most.map(() => [Number(`0.${'1'.repeat(16)}`), 0])) } },
+    { profile: Array.from({ length: 64 }, () => [Number(`0.${'1'.repeat(16)}`), 0]), label: { ...label, outline: Array.from({ length: 4 }, () => most.map(() => [Number(`0.${'1'.repeat(16)}`), 0])) },
+      backLabel: { ...label, outline: Array.from({ length: 4 }, () => most.map(() => [Number(`0.${'1'.repeat(16)}`), 0])) } },
   ]) await assert.rejects(save(bad), { code: '23514' }, JSON.stringify(bad).slice(0, 80));
 });
 

@@ -164,6 +164,7 @@ export function MemoryDetails({ memory, view, publication, store, refresh }: {
 }) {
   const { busy, error, run } = useAction(refresh);
   const pending = memory.pending;
+  const { account } = useSession();
   return <section className="narrow memory-detail">
     <BackLink href={`#/ampolla/${view.bottle.id}`} />
     <h1>{memory.title || 'Record'}</h1>
@@ -179,7 +180,7 @@ export function MemoryDetails({ memory, view, publication, store, refresh }: {
         Torna-ho a provar
       </button>
     </div>}
-    {publication && <p className="muted">Publicat al feed local · {audienceLabels[publication.sharing.audience]}</p>}
+    {publication && <p className="muted">{account?.api ? 'Publicat' : 'Publicat al feed local'} · {audienceLabels[publication.sharing.audience]}</p>}
     <div className="actions">
       <a className="button primary" href={`#/record/${memory.id}/edita`}>Edita el record</a>
       {(publication || pending) && <button className="button secondary" disabled={busy}

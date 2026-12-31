@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { Appearance, Audience, BottleView, Category, GeometryFamily, Photo, Precision } from '../model.ts';
+import type { Appearance, Audience, BottleView, Category, GeometryFamily, LabelPicture, Photo, Precision } from '../model.ts';
 import type { Page, Person, PersonRef, Post, PostComment, Relation, SocialApi } from './api.ts';
 import { HandleTakenError } from './errors.ts';
 
@@ -34,8 +34,9 @@ export function redirectFailed() {
 }
 
 export type Bucket = 'photos' | 'labels';
-type LabelPlace = { bottom: number; top: number; width: number };
-export type AppearanceRow = Omit<Appearance, 'label'> & { label?: LabelPlace & { id: string } };
+export const labelSides = ['label', 'backLabel'] as const;
+type LabelRow = Omit<LabelPicture, 'blob'>;
+export type AppearanceRow = Omit<Appearance, typeof labelSides[number]> & Partial<Record<typeof labelSides[number], LabelRow>>;
 type BottleRow = {
   id: string; name: string; producer: string | null; edition: string | null; vintage: string | null; volume: number | null;
   abv: number | null; category: Category | null; origin: string | null; shape: GeometryFamily['shape'] | null; addedOn: string;
@@ -130,7 +131,7 @@ function cleanOutline(outline: unknown, fraction: (value: number) => number): Po
 }
 
 /** Keeps the parts the database accepts, so a doubtful reading never stops the bottle from being saved. */
-export function cleanAppearance({ label, profile, glass, capsule, capsuleFrom }: Appearance): AppearanceRow | undefined {
+export function cleanAppearance({ profile, glass, capsule, capsuleFrom, ...labels }: Appearance): AppearanceRow | undefined {
   const fraction = (value: number) => Math.round(Math.min(1, Math.max(0, value)) * 10000) / 10000;
   const color = (value?: string) => value && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : undefined;
   const result: AppearanceRow = { glass: color(glass), capsule: color(capsule) };
@@ -143,10 +144,12 @@ export function cleanAppearance({ label, profile, glass, capsule, capsuleFrom }:
       return [fraction(height), fraction(radius)];
     });
   }
-  if (label && [label.bottom, label.top, label.width].every(Number.isFinite)) {
+  for (const side of labelSides) {
+    const label = labels[side];
+    if (!label || ![label.bottom, label.top, label.width].every(Number.isFinite)) continue;
     const outline = cleanOutline(label.outline, fraction);
     const place = { id: label.id, bottom: fraction(label.bottom), top: fraction(label.top), width: fraction(label.width), ...(outline && { outline }) };
-    if (place.bottom < place.top) result.label = place;
+    if (place.bottom < place.top) result[side] = place;
   }
   return Object.values(result).some((value) => value !== undefined) ? result : undefined;
 }
@@ -193,9 +196,12 @@ export function createServer(client: SupabaseClient, me: string, shrink = shrink
     const geometry = row.shape ? { id: `family-${row.shape}`, shape: row.shape } : undefined;
     let appearance: Appearance | undefined;
     if (row.appearance) {
-      const { label, ...rest } = row.appearance;
-      const blob = label && await readLabel(filePath(owner, label.id));
-      appearance = blob ? { ...rest, label: { ...label, blob } } : rest;
+      const { label: _, backLabel: __, ...rest } = row.appearance;
+      const labels = await Promise.all(labelSides.map(async (side) => {
+        const label = row.appearance![side], blob = label && await readLabel(filePath(owner, label.id));
+        return blob ? { [side]: { ...label, blob } } : {};
+      }));
+      appearance = Object.assign(rest, ...labels) as Appearance;
     }
     return {
       product: { id: productId, name: row.name, producer: row.producer ?? undefined, category: row.category ?? undefined, origin: row.origin ?? undefined },

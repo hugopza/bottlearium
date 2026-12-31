@@ -105,7 +105,8 @@ async function groupLegacyBottles(transaction: IDBTransaction) {
   }));
 }
 
-export async function openCollection(name = 'bottlearium'): Promise<CollectionStore> {
+/** Only the collection of nobody starts with examples. */
+export async function openCollection(name = 'bottlearium', examples = true): Promise<CollectionStore> {
   const opening = indexedDB.open(name, 2);
   opening.onupgradeneeded = (event) => {
     const database = opening.result;
@@ -116,6 +117,7 @@ export async function openCollection(name = 'bottlearium'): Promise<CollectionSt
     }
     for (const store of stores) database.createObjectStore(store, { keyPath: 'id' });
     transaction.objectStore('memories').createIndex('bottleId', 'bottleId');
+    if (!examples) return;
     for (const view of exampleBottles) writeBottle(transaction, view);
     for (const memory of exampleMemories) transaction.objectStore('memories').put(memory);
   };

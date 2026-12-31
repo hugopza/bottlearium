@@ -4,10 +4,13 @@ export type Product = { id: string; name: string; producer?: string; category?: 
 export type Edition = { id: string; productId: string; name?: string; vintage?: string };
 export type Variant = { id: string; editionId: string; geometryId?: string; volume?: number; abv?: number };
 export type Photo = { id: string; blob: Blob };
+/** A real label, flattened and seen from the front, and where it sits: fractions of the bottle's height (from the base) and of its body width. */
+export type LabelPicture = Photo & { bottom: number; top: number; width: number; /** Closed outlines of a label that is not a rectangle, as fractions of the picture from its top left corner. Outside them there is glass. */ outline?: [number, number][][] };
 /** What the drawn bottle copies from the real one. Read from the photo; every part is optional, and only reliable parts are kept. */
 export type Appearance = {
-  /** The real label, flattened and seen from the front, and where it sits: fractions of the bottle's height (from the base) and of its body width. */
-  label?: Photo & { bottom: number; top: number; width: number; /** Closed outlines of a label that is not a rectangle, as fractions of the picture from its top left corner. Outside them there is glass. */ outline?: [number, number][][] };
+  label?: LabelPicture;
+  /** The one behind. Its height and size on the bottle are estimated: no photo shows them. Turned to the reader, not mirrored. */
+  backLabel?: LabelPicture;
   /** Outline from the base to the top: [height, radius], both as fractions of the bottle's height. */
   profile?: [number, number][];
   /** Colours as #rrggbb, without the light of the room. */

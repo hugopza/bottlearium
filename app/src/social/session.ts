@@ -1,4 +1,4 @@
-import type { Person } from './api.ts';
+import type { Person, SocialApi } from './api.ts';
 import { HandleTakenError } from './errors.ts';
 import { cleanHandle, hasServer, mayBeSignedIn, openAccount, redirectFailed, ServerError, storedPerson } from './supabase.ts';
 import type { Account, Server } from './supabase.ts';
@@ -184,6 +184,8 @@ export function createSession(device: Device) {
     person: () => state.status === 'signedIn' || state.status === 'offline' ? who : null,
     /** The network of the person on the screen. */
     social: () => mine(async (server) => server.social),
+    /** One call to that network, which also notices that somebody else is signed in by now. */
+    ask: <T>(work: (api: SocialApi) => Promise<T>) => mine((server) => work(server.social)),
     /** Brings a collection and its account together (see sync.ts). On opening, after each change, and on recovering the connection. */
     sync: (base: Base, onProgress?: (done: number, total: number) => void) => attempt((account) => base.sync(account.as(base.person ?? '').own, onProgress)),
 
@@ -194,11 +196,13 @@ export function createSession(device: Device) {
       set({ status: 'signedOut' });
     },
     /**
-     * Deletes everything on the server, for good. If it fails halfway, repeat it. The collection of that person stays on this
-     * device, but nobody can enter it any more: offer before to keep it, with bringTo in sync.ts.
+     * Deletes everything on the server, for good. If it fails halfway, repeat it. `confirmed` is called as soon as it is done: from
+     * then on nobody can enter the collection of that person on this device, so note it to be removed (leaving.ts). Offer before to
+     * keep a copy, with bringTo in sync.ts.
      */
-    async deleteAccount() {
+    async deleteAccount(confirmed?: () => void) {
       await mine((server) => server.deleteAccount());
+      confirmed?.();
       await attempt((account) => account.signOut());
       latest += 1;
       set({ status: 'signedOut' });

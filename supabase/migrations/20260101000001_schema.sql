@@ -48,23 +48,29 @@ begin
 end
 $$;
 
+create function private.is_label(value jsonb) returns boolean
+language plpgsql immutable parallel safe set search_path = ''
+as $$
+begin
+  if jsonb_typeof(value) <> 'object' or value - array['id', 'bottom', 'top', 'width', 'outline'] <> '{}' then return false; end if;
+  if coalesce(value ->> 'id', '') !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' or not coalesce(
+    private.is_fraction(value -> 'bottom') and private.is_fraction(value -> 'top') and private.is_fraction(value -> 'width'), false
+  ) then return false; end if;
+  if (value ->> 'bottom')::numeric >= (value ->> 'top')::numeric then return false; end if;
+  return not value ? 'outline' or private.is_outline(value -> 'outline');
+end
+$$;
+
 create function private.is_appearance(value jsonb) returns boolean
 language plpgsql immutable parallel safe set search_path = ''
 as $$
 declare
-  label jsonb := value -> 'label';
   point jsonb;
 begin
-  if jsonb_typeof(value) <> 'object' or value - array['label', 'profile', 'glass', 'capsule', 'capsuleFrom'] <> '{}'
-    or octet_length(value::text) > 10240 then return false; end if;
-  if value ? 'label' then
-    if jsonb_typeof(label) <> 'object' or label - array['id', 'bottom', 'top', 'width', 'outline'] <> '{}' then return false; end if;
-    if coalesce(label ->> 'id', '') !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' or not coalesce(
-      private.is_fraction(label -> 'bottom') and private.is_fraction(label -> 'top') and private.is_fraction(label -> 'width'), false
-    ) then return false; end if;
-    if (label ->> 'bottom')::numeric >= (label ->> 'top')::numeric then return false; end if;
-    if label ? 'outline' and not private.is_outline(label -> 'outline') then return false; end if;
-  end if;
+  if jsonb_typeof(value) <> 'object' or value - array['label', 'backLabel', 'profile', 'glass', 'capsule', 'capsuleFrom'] <> '{}'
+    or octet_length(value::text) > 17408 then return false; end if;
+  if value ? 'label' and not private.is_label(value -> 'label') then return false; end if;
+  if value ? 'backLabel' and not private.is_label(value -> 'backLabel') then return false; end if;
   if value ? 'profile' then
     if jsonb_typeof(value -> 'profile') <> 'array' then return false; end if;
     if jsonb_array_length(value -> 'profile') not between 2 and 64 then return false; end if;
@@ -123,6 +129,7 @@ create table public.bottles (
 );
 create index bottles_recent on public.bottles (owner_id, added_on desc, id desc);
 create index bottles_label on public.bottles (owner_id, (appearance #>> '{label,id}'));
+create index bottles_back_label on public.bottles (owner_id, (appearance #>> '{backLabel,id}'));
 create index bottles_search on public.bottles using gin (search extensions.gin_trgm_ops);
 
 -- Which photos each bottle or memory has, apart from its text. A removed one stays noted, so that it never comes back, and so

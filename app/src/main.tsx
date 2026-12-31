@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { openCollection } from './storage.ts';
 import type { CollectionStore } from './storage.ts';
@@ -7,8 +7,8 @@ import { fillLooks } from './looks.ts';
 import { BottleDetails, Cellar, MemoryDetails, PersonCellar } from './pages.tsx';
 import type { Collection } from './pages.tsx';
 import { Icon } from './ui.tsx';
-import { failure, SessionContext } from './social/context.ts';
-import type { Session } from './social/context.ts';
+import { failure, SessionContext, useSession } from './social/context.ts';
+import type { AccountPart, Session } from './social/context.ts';
 import { Feed, PostPage, SavedPosts } from './social/Feed.tsx';
 import { LocalSocial } from './social/local.ts';
 import { savedScroll, startNavigation, usePath } from './social/nav.ts';
@@ -17,6 +17,11 @@ import { refreshQueries } from './social/query.ts';
 import { PlacePage, Search } from './social/Search.tsx';
 import './styles.css';
 import './social/social.css';
+
+/** Without a server configured, nothing about accounts is loaded and everything stays in this browser. */
+const AccountGate = import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY
+  ? lazy(() => import('./social/Account.tsx').catch(() => ({ default: () => <p className="main" role="alert">No s’ha pogut carregar. Torna-ho a provar d’aquí a una estona.</p> })))
+  : undefined;
 
 const navigation = [
   { route: 'inici', label: 'Inici', icon: 'home' },
@@ -36,6 +41,7 @@ function decode(value: string) {
 function Page({ path, data, store, refresh }: {
   path: string; data: Collection; store: CollectionStore; refresh: () => Promise<void>;
 }) {
+  const { account } = useSession();
   const [section, id, action, step, more] = path.split('/').map(decode);
   if (section === 'persona' && action === 'vinoteca' && step === '3d') return <PersonCellar key={path} handle={id} show3D initialBottleId={more} />;
   if (more !== undefined) return <Missing />;
@@ -53,6 +59,8 @@ function Page({ path, data, store, refresh }: {
     if (id === 'desats') return <SavedPosts />;
     if (id === 'preferides') return <OrderFavorites />;
     if (id === 'sollicituds') return <Requests />;
+    const page = account?.page(id);
+    if (page) return page;
   }
   if (section === 'persona' && id) {
     if (!action) return <PersonPage key={id} handle={id} />;
@@ -84,7 +92,7 @@ function Page({ path, data, store, refresh }: {
 const favoritesOf = ({ bottles }: Collection) => bottles.filter(({ bottle }) => bottle.favorite !== undefined)
   .sort((a, b) => a.bottle.favorite! - b.bottle.favorite!).map(({ bottle }) => bottle.id);
 
-function App() {
+function App({ account }: { account?: AccountPart }) {
   const path = usePath();
   const [store, setStore] = useState<CollectionStore>();
   const [data, setData] = useState<Collection>();
@@ -99,7 +107,7 @@ function App() {
     let opened: CollectionStore | undefined;
     async function load() {
       try {
-        opened = await openCollection();
+        opened = account?.store ?? await openCollection();
         if (!active) { opened.close(); return; }
         const collection = await opened.snapshot();
         if (active) { setStore(opened); setData(collection); showFavorites(favoritesOf(collection)); }
@@ -108,7 +116,7 @@ function App() {
       }
     }
     void load();
-    return () => { active = false; opened?.close(); };
+    return () => { active = false; if (!account) opened?.close(); };
   }, []);
 
   useEffect(() => startNavigation(() => main.current?.focus({ preventScroll: true })), []);
@@ -127,9 +135,10 @@ function App() {
   }, [store]);
   // Bottles saved before their photos were read. Whatever fails is tried again the next time the app opens.
   useEffect(() => { if (store && data) void fillLooks(store, refresh).catch(() => {}); }, [store, data, refresh]);
-  const api = useMemo(() => store && new LocalSocial(store), [store]);
+  useEffect(() => store && account?.watch(refresh), [store, account, refresh]);
+  const api = useMemo(() => store && (account?.api ?? new LocalSocial(store)), [store]);
   const session = useMemo<Session | undefined>(() => store && data && api && {
-    api, store, collection: data, refresh, favorites,
+    account, api, store, collection: data, refresh, favorites,
     setFavorites(ids) {
       showFavorites(ids);
       // One after the other: the last touch is the one that stays.
@@ -161,4 +170,5 @@ function App() {
   </>;
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(AccountGate
+  ? <Suspense><AccountGate>{(account) => <App account={account} />}</AccountGate></Suspense> : <App />);

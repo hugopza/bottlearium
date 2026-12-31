@@ -265,10 +265,11 @@ async function squarePhoto(file: File): Promise<Blob> {
 }
 
 export function EditProfile() {
-  const { api } = useSession();
+  const { account, api } = useSession();
   const { value: me, ...status } = useQuery('me', () => api.me());
   return <section className="narrow"><PageHead title="Edita el perfil" back="#/perfil" />
-    {me ? <ProfileForm me={me} /> : <Status {...status} />}</section>;
+    {me ? <ProfileForm me={me} /> : <Status {...status} />}
+    {account && <a className="button secondary wide account-link" href="#/perfil/compte">{account.api ? 'Compte' : 'Continua amb Google'}</a>}</section>;
 }
 
 function ProfileForm({ me }: { me: Person }) {

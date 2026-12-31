@@ -50,10 +50,10 @@ Files run out first, so only small copies go up (JPEG, quality 0.75). Full-size 
 |---|---|---|
 | Whole bottle, private | 800 px | 80 KB |
 | Front and back label, private | 1024 px each | 120 KB each |
-| Flattened label, seen by others | 640 px | 60 KB |
+| Flattened labels, front and back, seen by others | 640 px each | 60 KB each |
 | Photo of a memory | 1280 px | 200 KB |
 
-That is about 380 KB a bottle: some 2,700 bottles in 1 GB, among everybody, fewer with photos of memories. The weights are estimates to measure with real photos. If space gets short, stop uploading the back label first: its text is already in the form. The buckets refuse photos over 1 MB and labels over 256 KB.
+That is about 440 KB a bottle: some 2,300 bottles in 1 GB, among everybody, fewer with photos of memories. The weights are estimates to measure with real photos. If space gets short, stop uploading the back label first: its text is already in the form. The buckets refuse photos over 1 MB and labels over 256 KB.
 
 With no backups, export the database now and then, and tell people that the copy on their device matters.
 
@@ -64,7 +64,7 @@ With no backups, export the database now and then, and tell people that the copy
 - A private profile shows its name, handle, picture and counts; the rest is for accepted followers. New profiles are private.
 - A block hides each person from the other, ends their follows and removes the comments and likes each left on the other's posts. Unblocking brings nothing back.
 - Every call, without exception, names the person it is for, and is refused if somebody else is signed in by then. A bottle or a memory is also saved with the revision it was based on, so a late request can never share again what was withdrawn, reduced or deleted.
-- Whoever can see a bottle sees its drawn appearance and flattened label. Its original photos (whole, front label, back label) are for the owner only. A photo that has ever been one is left out of posts for good, even if a memory includes it, it is removed, or the bottle changes or goes. The app notes which ones they are before any text.
+- Whoever can see a bottle sees its drawn appearance and flattened labels, front and back. Its original photos (whole, front label, back label) are for the owner only. A photo that has ever been one is left out of posts for good, even if a memory includes it, it is removed, or the bottle changes or goes. The app notes which ones they are before any text.
 - Per account: 60 comments an hour, 30 reports a day (one of each thing), 3,000 files.
 - Deleting the account deletes its files and then every row about it, including reports.
 
@@ -78,16 +78,16 @@ Each person has a collection of their own on each device, and so has nobody: the
 - The same bottle with different photos on two devices: each keeps its own, and a new device gets the latest.
 - Favourites: the list of the last to change it. The first time on a device, both are joined.
 
-What the screens have to do:
+What the screens have to do (`app/src/social/Account.tsx` does it, and is only loaded when both variables are set):
 
 - Whenever the session changes, once it is not `loading`: close the collection and open `openBase(session.person())`. Use only its `store`. Its changes are noticed there.
 - Call `session.sync(base)` on opening, after each change and on recovering the connection. If it says `changed`, read the collection again. `base.pending()` is how much the account does not have yet: show it before signing out or deleting the account.
 - When somebody takes a photo away or replaces it in a form, call `base.removePhotos(id, [photo ids])` before saving the rest. Saving without a photo does not remove it.
 - `otherPerson`, from any call: nothing was done, and `session.getState()` is already that of the person who is signed in now. Never repeat it on its own.
-- After signing in, if the collection of nobody has something of the person's, ask whether to copy it to the account. Show the list of `sharedIn(guest, base)`, each with its audience and place: only those they choose are shared, with `bringTo(base, guest, [ids])`. Never do it by default. It is a copy: nothing is ever deleted from the first collection, and each keeps its own photo of a bottle that both had. Repeating it, or going back, brings only what is new or changed. What was changed or deleted in the second stays that way. It returns the ids of what changed in both, to say so. Example bottles without memories, even edited ones, are not copied.
+- After signing in, if the collection of nobody has something of the person's, ask whether to copy it to the account. Show the list of `sharedIn(guest, base)`, each with its audience and place: only those they choose are shared, with `bringTo(base, guest, [ids])`. Never do it by default. It is a copy: nothing is ever deleted from the first collection, and each keeps its own photo of a bottle that both had. Repeating it, or going back, brings only what is new or changed. What was changed or deleted in the second stays that way. It returns the ids of what changed in both, to say so. Example bottles without memories, even edited ones, are not copied. Only the collection of nobody has examples.
 - Not done yet: emptying the collection of nobody. It has to be an action of its own, asked for by the person, and never part of `bringTo` nor of signing in.
 - A memory read from `store` carries, unseen, how it was shared by then. If a form saves it with that same sharing, the current one is kept, in case it was reduced meanwhile. So a form must save a copy made with `{ ...memory }`, not rebuild it field by field.
-- Deleting the account leaves its collection on this device, where nobody can open it from the app. Offer before to keep it, with `bringTo(guest, base, [])`.
+- Before deleting the account, offer to keep the collection, with `bringTo(guest, base, [])`. Once the server confirms, `leaving.ts` notes it, and the collection of that person is removed from this device the next time the app opens. Other devices keep theirs, where nobody can open it from the app.
 
 Each sync reads the whole collection as text (not the photos). That is fine for hundreds of bottles; with many thousands, read only what changed.
 

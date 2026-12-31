@@ -13,6 +13,7 @@ import { cleanPhoto } from './photos.ts';
 import type { ScanKind, ScanPhotos } from './photos.ts';
 import { EditScanStrip, ScanStrip } from './ScanPhotos.tsx';
 import { useLabelReading } from './useLabelReading.ts';
+import { useSession } from './social/context.ts';
 import { meaning, words } from './social/words.ts';
 
 const defaultSharing: Sharing = { audience: 'followers', precision: 'none' };
@@ -42,6 +43,7 @@ async function showSaved(refresh: () => Promise<void>, route: string, destinatio
 export function BottleForm({ existing, collection, store, refresh }: {
   existing?: BottleView; collection?: Collection; store: CollectionStore; refresh: () => Promise<void>;
 }) {
+  const { account } = useSession();
   const [id] = useState(() => existing?.bottle.id ?? crypto.randomUUID());
   const [photos, setPhotos] = useState<ScanPhotos>(() => existing ? { ...existing.bottle.labels, whole: existing.bottle.photo } : unfinished);
   const [busy, setBusy] = useState(false);
@@ -130,8 +132,12 @@ export function BottleForm({ existing, collection, store, refresh }: {
     setError('');
     const route = location.hash;
     try {
-      if (existing) await store.saveBottle(view);
-      else await store.saveScan(view, trimmedMemory(memory), record.share ? record.sharing : null, choice, label.similar);
+      if (existing) {
+        await store.saveBottle(view);
+        const kept = Object.values(photos).map((photo) => photo?.id);
+        const gone = [bottle?.photo, bottle?.labels?.front, bottle?.labels?.back].flatMap((photo) => photo && !kept.includes(photo.id) ? [photo.id] : []);
+        if (gone.length) await account?.removePhotos(id, gone);
+      } else await store.saveScan(view, trimmedMemory(memory), record.share ? record.sharing : null, choice, label.similar);
     } catch (failure) {
       if (failure instanceof BottleChoiceError) {
         setChoice(undefined);
@@ -268,6 +274,7 @@ function trimmedMemory(memory: Memory) {
 export function MemoryForm({ view, existing, publication, store, refresh }: {
   view: BottleView; existing?: MemoryEntry; publication?: Publication; store: CollectionStore; refresh: () => Promise<void>;
 }) {
+  const { account } = useSession();
   const record = useMemoryDraft(view.bottle.id, existing, publication);
   const { memory, preparing, share, sharing } = record;
   const [editing] = useState<EditTarget | undefined>(() => {
@@ -285,6 +292,8 @@ export function MemoryForm({ view, existing, publication, store, refresh }: {
     setError('');
     const route = location.hash;
     try {
+      const gone = existing?.photos.flatMap(({ id }) => memory.photos.some((photo) => photo.id === id) ? [] : [id]) ?? [];
+      if (gone.length) await account?.removePhotos(memory.id, gone);
       await saveMemoryAndPublication(store, trimmedMemory(memory), share ? sharing : null, undefined, editing);
     } catch (failure) {
       setError(failure instanceof MissingEntryError ? failure.message : 'No s’ha pogut desar el record. Torna-ho a provar.');
@@ -311,6 +320,7 @@ export function MemoryForm({ view, existing, publication, store, refresh }: {
 function MemoryFields({ record, bottleLabel, busy, compact }: {
   record: ReturnType<typeof useMemoryDraft>; bottleLabel: string; busy: boolean; compact?: boolean;
 }) {
+  const { account } = useSession();
   const { memory, setMemory, sharing, setSharing, share, setShare, preparing, photoError, upload } = record;
   const preview = projectMemory(memory, sharing.precision);
   const photos = <fieldset disabled={busy}>
@@ -361,7 +371,7 @@ function MemoryFields({ record, bottleLabel, busy, compact }: {
     <fieldset className="sharing">
       <legend><label className="switch"><input type="checkbox" role="switch" checked={share} onChange={(event) => setShare(event.target.checked)} /> Compartir al feed</label></legend>
       {share && <>
-        <p className="muted">La publicació només es veurà en aquest navegador.</p>
+        {!account?.api && <p className="muted">La publicació només es veurà en aquest navegador.</p>}
         <div className="fields">
           <label>Audiència <select value={sharing.audience}
             onChange={(event) => setSharing({ ...sharing, audience: event.target.value as Sharing['audience'] })}>
