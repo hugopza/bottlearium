@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { PointerEvent } from 'react';
 import { BottleImage } from './BottleImage.tsx';
-import { isBeingRead, toDrawing } from './bottleLook.ts';
+import { isWaiting, toDrawing } from './bottleLook.ts';
 import type { Live } from './cellar3d/live.js';
 import { keyOf } from './cellar3d/portraits.js';
 import { bottleName } from './model.ts';
@@ -113,7 +113,7 @@ export function BottleTurn({ view }: { view: BottleView }) {
   const root = useRef<HTMLDivElement>(null), turner = useRef<Turner>(undefined);
   const latest = useRef(view);
   latest.current = view;
-  const pending = isBeingRead(view), back = view.bottle.appearance?.backLabel;
+  const pending = isWaiting(view), back = view.bottle.appearance?.backLabel;
   const key = useMemo(() => `${pending} ${keyOf(toDrawing(view))} ${JSON.stringify(back)}`, [view, pending, back]);
   useEffect(() => {
     const own = turner.current = new Turner(root.current!, latest.current), element = root.current!;

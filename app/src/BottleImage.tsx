@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { isBeingRead, toDrawing } from './bottleLook.ts';
+import { isWaiting, toDrawing } from './bottleLook.ts';
 import { keyOf, outline, ready, request } from './cellar3d/portraits.js';
 import './cellar3d/portraits.css';
 import type { BottleView } from './model.ts';
 
 /** The bottle, cut out. The box is as tall as the tallest bottle, so equal boxes keep real relative sizes. */
 export function BottleImage({ view, className, alt = '' }: { view: BottleView; className?: string; alt?: string }) {
-  const bottle = useMemo(() => toDrawing(view), [view]), pending = isBeingRead(view);
+  const bottle = useMemo(() => toDrawing(view), [view]), pending = isWaiting(view);
   const key = keyOf(bottle);
   const shapeOf = useMemo(() => outline(bottle), [bottle]);
   const box = useRef<HTMLSpanElement>(null);
