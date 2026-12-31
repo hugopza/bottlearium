@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { isLabel } from '../src/cellar3d/labels.js';
 import { displayDate } from '../src/model.ts';
 import { byMonth, monthName } from '../src/social/format.ts';
 
@@ -30,4 +31,14 @@ test('an impossible date never stops the page', () => {
     assert.equal(typeof monthName(byMonth([{ date }])[0][0].date), 'string');
   }
   assert.equal(displayDate('2026-01-01'), '1 de gener del 2026');
+});
+
+/** The start of a JPEG of that size. */
+const jpeg = (width, height) => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc2, 0, 11, 8, height >> 8, height & 255, width >> 8, width & 255, 1, 1, 0x11, 0]);
+
+test('a label is only opened if it is a picture of a sensible size', () => {
+  const opens = (bytes) => isLabel(new DataView(new Uint8Array(bytes).buffer));
+  const text = (value) => new TextEncoder().encode(value);
+  assert.equal(opens(jpeg(640, 480)), true);
+  for (const bytes of [jpeg(8000, 8000), jpeg(640, 60000), text('GIF89a'), text('<svg/>'), [0xff, 0xd8], [0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0], []]) assert.equal(opens(bytes), false);
 });

@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js'
 import { sweep } from './bottle.js'
 import { look, hash } from './look.js'
-import { atlas, drawLabel } from './labels.js'
+import { atlas, drawLabel, openLabel } from './labels.js'
 import { bottleMaterials, labelMaterial, buildBottles, freeBottles, studioScene } from './glass.js'
 import { place, baysFor } from './placement.js'
 import { safe, route, along, length } from './nav.js'
@@ -145,7 +145,7 @@ export async function createCellar(container, options = {}) {
       const src = labelOf(b), old = images.get(b.id); if (old?.src === src) continue
       old?.image?.close(); images.delete(b.id); if (!src) continue
       const entry = { src, image: null }; images.set(b.id, entry)
-      read(src).then(blob => createImageBitmap(blob, { resizeWidth: 256, resizeHeight: 256, resizeQuality: 'high' })).then(image => {   // as large as its place on the shelf; the inspection reads the original
+      read(src).then(blob => openLabel(blob, { resizeWidth: 256, resizeHeight: 256, resizeQuality: 'high' })).then(image => {   // as large as its place on the shelf; the inspection reads the original
         if (dead || images.get(b.id) !== entry) return image.close()
         entry.image = image; painting ||= setTimeout(() => { painting = 0; if (!lost) paintLabels() }, 80);
       }).catch(() => {})                                              // unreadable image: plain paper stays
@@ -321,7 +321,7 @@ export async function createCellar(container, options = {}) {
     const sh = new THREE.Mesh(blobGeo, blobMat.clone()); sh.material.opacity = .38; sh.scale.set(b.f.r * 3.1, 1, b.f.r * 2.7); sh.position.y = -.0005
     studio.add(sh, g); inspect = { b, g, sh, mats: back ? [mat, back] : [mat], h: b.f.h, angle, zoom, at }; invalidate()
     const mine = inspect
-    for (const [m, src] of [[mat, labelOf(b.src)], [back, b.l.back?.image]]) if (src) read(src).then(blob => inspect === mine ? createImageBitmap(blob) : undefined).then(image => { if (!image) return; if (!dead && !lost && inspect === mine) paint(m, image); image.close() }).catch(() => {})
+    for (const [m, src] of [[mat, labelOf(b.src)], [back, b.l.back?.image]]) if (src) read(src).then(blob => inspect === mine ? openLabel(blob) : undefined).then(image => { if (!image) return; if (!dead && !lost && inspect === mine) paint(m, image); image.close() }).catch(() => {})
   }
   function freeInspector() { if (!inspect) return; freeBottles(inspect.g); for (const m of inspect.mats) { drop(m.map); m.dispose() } inspect.sh.material.dispose(); inspect.sh.removeFromParent(); inspect = null }
   function closeInspector() { if (!inspect) return; spin = null; freeInspector(); invalidate(); on.view(from ? 'near' : 'aisle') }
