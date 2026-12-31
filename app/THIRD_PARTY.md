@@ -51,3 +51,15 @@ Finding the bottle in the photo also runs in the browser, on the same onnxruntim
 with the scripts in `tools/cellar/` and the code in `src/cellar3d/`.
 
 CC0: https://creativecommons.org/publicdomain/zero/1.0/
+
+# Third-party components of the map
+
+Loaded only when somebody opens a map. Until then the app does not contact any of these services.
+
+| Component | Use | Licence or terms | Source |
+| --- | --- | --- | --- |
+| maplibre-gl 6.23.1 | Draws the map; served from the app's own origin | BSD-3-Clause | https://github.com/maplibre/maplibre-gl-js |
+| OpenFreeMap, public instance | Map tiles and fonts, with a style of our own | [Terms](https://openfreemap.org/tos/), no guarantee of service | https://openfreemap.org |
+| OpenMapTiles | Schema of the tiles | Attribution required, shown on the map | https://openmaptiles.org |
+| OpenStreetMap | Data of the map and of the search | [ODbL](https://www.openstreetmap.org/copyright), attribution shown on the map | https://www.openstreetmap.org |
+| Photon, public server of komoot | Search of places and names of points | Only occasional searches; a larger app needs its own server | https://github.com/komoot/photon |

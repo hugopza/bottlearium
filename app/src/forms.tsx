@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { BottleView, Category, Memory, MemoryEntry, Photo, Publication, Sharing } from './model.ts';
 import { bottleName, categories, displayDate, localDate, projectMemory } from './model.ts';
-import { BackLink, BottleArt, ConfirmDialog, FilePicker, Icon, Location, PhotoImage, Photos, usePhotoUpload } from './ui.tsx';
+import { BackLink, BottleArt, ConfirmDialog, FilePicker, Icon, PhotoImage, Photos, usePhotoUpload } from './ui.tsx';
+import { PlaceField } from './place/PlaceField.tsx';
+import { PlaceCard } from './place/PlaceMap.tsx';
 import { BottleChoiceError, DuplicateBottleError, MissingEntryError, matchingBottles, saveMemoryAndPublication } from './storage.ts';
 import type { CollectionStore, EditTarget } from './storage.ts';
 import type { Collection } from './pages.tsx';
@@ -338,15 +340,7 @@ function MemoryFields({ record, bottleLabel, busy, compact }: {
         {[1, 2, 3, 4, 5].map((value) => <option key={value} value={value}>{value} / 5</option>)}
       </select></label>
     </div>
-    <fieldset>
-      <legend>Ubicació (opcional)</legend>
-      <div className="fields">
-        <label>Regió <input maxLength={100} value={memory.place.region}
-          onChange={(event) => setMemory({ ...memory, place: { ...memory.place, region: event.target.value } })} /></label>
-        <label>Lloc exacte <input maxLength={160} value={memory.place.exact}
-          onChange={(event) => setMemory({ ...memory, place: { ...memory.place, exact: event.target.value } })} /></label>
-      </div>
-    </fieldset>
+    <PlaceField place={memory.place} onChange={(place) => setMemory((now) => ({ ...now, place }))} />
   </>;
 
   return <>
@@ -369,7 +363,7 @@ function MemoryFields({ record, bottleLabel, busy, compact }: {
           </select>{sharing.audience === 'followers' && <small>{meaning.followers()}</small>}</label>
           <label>Precisió del lloc <select value={sharing.precision}
             onChange={(event) => setSharing({ ...sharing, precision: event.target.value as Sharing['precision'] })}>
-            <option value="none">Cap</option><option value="region">Regió</option><option value="exact">Exacte</option>
+            <option value="none">Cap</option><option value="region">Zona</option><option value="exact">Exacte</option>
           </select></label>
         </div>
         <div className="share-preview">
@@ -378,7 +372,7 @@ function MemoryFields({ record, bottleLabel, busy, compact }: {
           <strong>{preview.title.trim() || bottleLabel}</strong>
           <Photos photos={preview.photos} />
           {preview.comment && <p className="comment">{preview.comment}</p>}
-          <Location value={preview.location} />
+          <PlaceCard place={preview.where} />
           {preview.rating && <span>{preview.rating} / 5</span>}
         </div>
       </>}

@@ -1,3 +1,6 @@
+import { publicPlace } from './place/place.ts';
+import type { Point, PublicPlace } from './place/place.ts';
+
 export type Category = 'red' | 'white' | 'sparkling' | 'whisky' | 'rum' | 'gin' | 'tequila' | 'vodka' | 'brandy' | 'beer' | 'other';
 export type GeometryFamily = { id: string; shape: 'bordeaux' | 'burgundy' | 'sparkling' | 'round' | 'square' };
 export type Product = { id: string; name: string; producer?: string; category?: Category; origin?: string };
@@ -26,7 +29,13 @@ export type BottleView = {
   geometry?: GeometryFamily;
 };
 
-export type Place = { region: string; exact: string };
+export type Place = {
+  region: string; exact: string;
+  /** Chosen on the map. Others only receive it with the precision 'exact'. */
+  point?: Point;
+  /** The piece of map seen when choosing it. It never leaves this device. */
+  picture?: Blob;
+};
 export type Precision = 'none' | 'region' | 'exact';
 export type Audience = 'followers' | 'public';
 export type Sharing = { audience: Audience; precision: Precision };
@@ -42,7 +51,11 @@ export type Memory = {
   photos: Photo[];
 };
 
-export type PublicationContent = Pick<Memory, 'title' | 'comment' | 'date' | 'rating' | 'photos'> & { location?: string };
+export type PublicationContent = Pick<Memory, 'title' | 'comment' | 'date' | 'rating' | 'photos'> & {
+  location?: string;
+  /** The same place in parts, to show it on a map: also reduced to the precision. */
+  where?: PublicPlace;
+};
 export type Publication = {
   id: string;
   memoryId: string;
@@ -68,7 +81,8 @@ export function publishableLocation({ region, exact }: Place, precision: Precisi
 
 export function projectMemory(memory: Memory, precision: Precision): PublicationContent {
   const { title, comment, date, rating, photos } = memory;
-  return { title, comment, date, rating, photos, location: publishableLocation(memory.place, precision) };
+  const where = publicPlace(memory.place, precision);
+  return { title, comment, date, rating, photos, location: publishableLocation(memory.place, precision), ...(where && { where }) };
 }
 
 export function bottleName({ product, edition }: BottleView) {

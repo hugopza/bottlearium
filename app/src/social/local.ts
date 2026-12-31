@@ -140,11 +140,11 @@ export class LocalSocial implements SocialApi {
 
   private exampleEntry(state: State, person: ExamplePerson, source: ExamplePost): Entry {
     const { id, title, comment, date, rating, place, precision, publishedAt, photos } = source;
-    const { location } = projectMemory({ id, bottleId: '', title, comment, date, rating, place, photos: [] }, precision);
+    const { location, where } = projectMemory({ id, bottleId: '', title, comment, date, rating, place, photos: [] }, precision);
     return {
       authorId: person.id, isPublic: !person.isPrivate && source.audience === 'public',
       post: {
-        id, author: this.ref(person), bottle: person.bottles[source.bottle], title, comment, location, date, rating, publishedAt, photos,
+        id, author: this.ref(person), bottle: person.bottles[source.bottle], title, comment, location, where, date, rating, publishedAt, photos,
         ...this.reactions(state, id, publishedAt, source),
       },
     };
@@ -170,11 +170,11 @@ export class LocalSocial implements SocialApi {
     const own = publications.flatMap(({ id, bottleId, publishedAt, sharing, content }): Entry[] => {
       const bottle = bottles.find((view) => view.bottle.id === bottleId);
       if (!bottle) return [];
-      const { title, comment, date, rating, location, photos } = content;
+      const { title, comment, date, rating, location, where, photos } = content;
       return [{
         authorId: meId, isPublic: sharing.audience === 'public',
         post: {
-          id, author: this.meRef(state), bottle, title, comment, date, rating, location, publishedAt,
+          id, author: this.meRef(state), bottle, title, comment, date, rating, location, where, publishedAt,
           photos: photos.map(({ blob }) => blob), ...this.reactions(state, id, publishedAt),
         },
       }];

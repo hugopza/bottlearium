@@ -4,6 +4,7 @@ import type { BottleView, MemoryEntry, Publication } from './model.ts';
 import type { CollectionStore } from './storage.ts';
 import { audienceLabels } from './forms.tsx';
 import { BackLink, BottleArt, BottleLink, ConfirmAction, Icon, Location, Photos } from './ui.tsx';
+import { PlaceCard } from './place/PlaceMap.tsx';
 import type { Person } from './social/api.ts';
 import { useSession } from './social/context.ts';
 import { normalize } from './social/format.ts';
@@ -150,7 +151,8 @@ export function MemoryDetails({ memory, view, publication, store, refresh }: {
     <p className="muted"><time dateTime={memory.date}>{displayDate(memory.date)}</time></p>
     <Photos photos={memory.photos} />
     {memory.comment && <p className="comment">{memory.comment}</p>}
-    <Location value={[memory.place.exact.trim(), memory.place.region.trim()].filter(Boolean).join(', ')} />
+    {memory.place.point ? <PlaceCard place={memory.place} />
+      : <Location value={[memory.place.exact.trim(), memory.place.region.trim()].filter(Boolean).join(', ')} />}
     {memory.rating && <p className="rating"><span aria-hidden="true">★</span> {memory.rating} / 5</p>}
     <BottleLink view={view} />
     {pending && <div className="status-panel" role="status">
