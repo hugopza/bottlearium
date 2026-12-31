@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { exampleBottles } from '../src/examples.ts';
 import { projectMemory } from '../src/model.ts';
+import { match, namesAt, townAt, venuesNear } from '../src/place/around.ts';
 import { findZone, nameOf, propose, searchPlaces } from '../src/place/geocoder.ts';
 import { publicPlace, samePoint } from '../src/place/place.ts';
 import { LocalSocial } from '../src/social/local.ts';
@@ -30,6 +31,11 @@ test('others get only what the precision allows', () => {
   assert.deepEqual(publicPlace(place, 'exact'), { region: 'Llançà, Alt Empordà', exact: 'Terrassa del port', point });
   assert.equal(publicPlace({ ...place, region: '' }, 'region'), undefined);
   assert.deepEqual(publicPlace({ region: 'Priorat', exact: '' }, 'exact'), { region: 'Priorat' });
+});
+
+test('sharing only the town of a place without one gives nothing away', () => {
+  const { where, location } = projectMemory({ ...memory, place: { ...place, region: ' ' } }, 'region');
+  assert.deepEqual([where, location], [undefined, undefined]);
 });
 
 test('a memory from before the map is projected as always', () => {
@@ -121,4 +127,44 @@ test('tiny camera noise is the same point', () => {
   assert.ok(samePoint(point, { lat: 42.37372, lon: 3.15303 }));
   assert.ok(!samePoint(point, { lat: 42.374, lon: 3.15304 }));
   assert.ok(exampleBottles.some(({ bottle }) => bottle.id === memory.bottleId));
+});
+
+const at = (lat, lon) => ({ lat, lon });
+const around = {
+  venues: [{ name: 'El Cairat', kind: 'restaurant', point: at(41.1452, .8202) }, { name: 'Parc Nou', kind: 'park', point: at(41.1453, .8206) }, { name: 'Bar de lluny', kind: 'bar', point: at(41.16, .82) }],
+  streets: [{ name: 'Carrer Nou', path: [at(41.14, .821), at(41.15, .821)] }],
+  places: [{ name: 'Falset', kind: 'village', point: at(41.1445, .8195) }, { name: 'Marçà', kind: 'town', point: at(41.1445, .8300) }, { name: 'El Mas', kind: 'hamlet', point: at(41.131, .82) }],
+  limits: [[at(41, .825), at(41.3, .825)]],
+};
+
+test('the map on screen names a point: venue, street or hamlet, and its town', () => {
+  assert.deepEqual(namesAt(at(41.14521, .8202), around), { exact: 'El Cairat', region: 'Falset' });
+  assert.deepEqual(namesAt(at(41.148, .8212), around), { exact: 'Carrer Nou', region: 'Falset' });
+  assert.deepEqual(namesAt(at(41.130, .82), around), { exact: 'El Mas', region: 'Falset' });
+  assert.deepEqual(namesAt(at(41.2, .7), { ...around, places: [] }), { exact: '', region: '' });
+});
+
+test('the town is the one inside the same limits, and never a hamlet', () => {
+  const near = at(41.1445, .8245);
+  assert.equal(townAt(near, around), 'Falset');
+  assert.equal(townAt(near, { ...around, limits: [] }), 'Marçà');
+  assert.equal(townAt(near, { ...around, places: around.places.slice(2) }), '');
+});
+
+test('the nearest places to eat or drink are offered first', () => {
+  assert.deepEqual(venuesNear(at(41.1453, .8205), around.venues).map(({ name }) => name), ['Parc Nou', 'El Cairat']);
+  assert.deepEqual(venuesNear(at(41.1453, .8203), around.venues).map(({ name }) => name), ['El Cairat', 'Parc Nou']);
+});
+
+test('the names on screen are found without the search server', () => {
+  assert.deepEqual(match('marca', point, around).map(({ name, town }) => [name, town]), [['Marçà', '']]);
+  assert.deepEqual(match('CAIR', point, around).map(({ name, town }) => [name, town]), [['El Cairat', 'Falset']]);
+  assert.deepEqual(match('airat', point, around), []);
+});
+
+test('a search server that does not answer is left alone for a while', async (t) => {
+  const { mock } = t.mock.method(globalThis, 'fetch', async () => { throw new TypeError('no network'); });
+  await assert.rejects(searchPlaces('Tarragona', point, AbortSignal.timeout(1000)));
+  await assert.rejects(nameOf({ lat: 2, lon: 2 }, AbortSignal.timeout(1000)));
+  assert.equal(mock.callCount(), 1);
 });

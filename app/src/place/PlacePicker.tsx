@@ -1,17 +1,21 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent } from 'react';
+import { createPortal } from 'react-dom';
+import { isTown, match, namesAt, venuesNear } from './around.ts';
+import type { Named } from './around.ts';
 import { nameOf, searchPlaces } from './geocoder.ts';
 import type { Found } from './geocoder.ts';
-import { roundPoint, samePoint } from './place.ts';
+import { metres, placeTitle, plain, roundPoint, samePoint } from './place.ts';
 import type { Point } from './place.ts';
 import type { Place } from '../model.ts';
 import { Icon } from '../ui.tsx';
 import { MapCredits, MapDialog, Pin, useMap, ZoomButtons } from './parts.tsx';
 import type { View } from './parts.tsx';
 
-// Further out than this the pin covers half a town.
-const closeEnough = 13;
-const fast = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+// Further out than this the pin covers half a town, and the map does not know its streets.
+const closeEnough = 14;
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const noNames = { exact: '', region: '' };
 
 export function PlacePicker({ place, onChoose, onClose }: { place: Place; onChoose: (place: Place) => void; onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null);
@@ -20,61 +24,119 @@ export function PlacePicker({ place, onChoose, onClose }: { place: Place; onChoo
     ? { center: [place.point.lon, place.point.lat], zoom: 16 } : { center: [1.75, 41.75], zoom: 6.6 });
   const [point, setPoint] = useState(place.point);
   const [names, setNames] = useState({ exact: place.exact, region: place.region });
-  // What the person wrote is never replaced by a proposal.
-  const written = useRef({ exact: Boolean(place.exact), region: Boolean(place.region) });
-  const named = useRef(place.point);
-  const reading = useRef<AbortController>(undefined);
+  const [venues, setVenues] = useState<Named[]>([]);
+  const [editing, setEditing] = useState(false);
   const [moving, setMoving] = useState(false);
-  const [naming, setNaming] = useState(false);
   const [note, setNote] = useState('');
   const [locating, setLocating] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  // What the person wrote is never replaced by a proposal. Nor what was written before there was a point.
+  const written = useRef({ exact: !place.point && Boolean(place.exact), region: !place.point && Boolean(place.region) });
+  /** The point that has the names now. They stay with it: a venue that was touched does not become its street. */
+  const named = useRef<{ point: Point; fixed: boolean; saved?: boolean } | undefined>(place.point && { point: place.point, fixed: true, saved: true });
+  // Until the person moves the map there is no pin: being somewhere is not choosing it.
+  const touched = useRef(Boolean(place.point));
+  const lookup = useRef<AbortController>(undefined);
+  useEffect(() => () => lookup.current?.abort(), []);
+
+  const { state, live, retry } = useMap(box, view, ({ engine, map }) => {
+    map.setPadding({ top: 64, bottom: sheet.current!.offsetHeight, left: 0, right: 0 });
+    map.on('movestart', () => setMoving(true));
+    map.on('moveend', (event) => { setMoving(false); if (event.originalEvent) touched.current = true; settle(); });
+    let tap: ReturnType<typeof setTimeout> | undefined;
+    map.on('zoomstart', () => clearTimeout(tap));
+    map.on('click', ({ point: at, lngLat }) => {
+      clearTimeout(tap);
+      const venue = engine.venueAt(map, at);
+      if (venue) return pick(venue);
+      // The second touch of a double one is for the zoom.
+      tap = setTimeout(() => {
+        if (map.getZoom() >= closeEnough) return choose({ lat: lngLat.lat, lon: lngLat.lng }, noNames, false);
+        touched.current = true;
+        map.easeTo({ center: lngLat, zoom: map.getZoom() + 3, animate: !still() });
+      }, 250);
+    });
+    if (here.current) { showHere(); approach(); } else if (place.point) settle();
+  });
+
+  /** The map has stopped: the pin is where its centre is. */
+  function settle() {
+    const map = live.current?.map;
+    if (!map) return;
+    const { lat, lng } = map.getCenter();
+    const at = roundPoint({ lat, lon: lng });
+    const now = named.current;
+    if (touched.current) setNote('');
+    if (map.getZoom() < closeEnough) {
+      lookup.current?.abort();
+      setVenues([]);
+      setPoint(undefined);
+      if (now) suggest(noNames);
+      named.current = undefined;
+    } else if (now && samePoint(at, now.point)) {
+      setPoint(now.point);
+      read(now.point);
+    } else if (touched.current) {
+      // A small correction of a saved place is still that place.
+      if (!(now?.saved && metres(at, place.point!) < 150)) named.current = { point: at, fixed: false };
+      else named.current = { ...now, point: at };
+      setPoint(at);
+      read(at);
+    } else read(at);
+  }
 
   const suggest = (proposal: { exact: string; region: string }) => setNames((now) => ({
     exact: written.current.exact ? now.exact : proposal.exact, region: written.current.region ? now.region : proposal.region,
   }));
 
-  const { state, live, retry } = useMap(box, view, ({ map }) => {
-    map.setPadding({ top: 64, bottom: sheet.current!.offsetHeight, left: 0, right: 0 });
-    map.on('movestart', () => { setMoving(true); });
-    map.on('moveend', () => {
-      setMoving(false);
-      const { lat, lng } = map.getCenter();
-      const here = roundPoint({ lat, lon: lng });
-      if (map.getZoom() < closeEnough) {
-        reading.current?.abort();
-        setNaming(false);
-        setPoint(undefined);
-        // The names proposed for a point leave with it.
-        if (named.current) suggest({ exact: '', region: '' });
-        named.current = undefined;
-        return;
-      }
-      if (samePoint(here, named.current)) return setPoint(named.current);
-      setPoint(here);
-      named.current = here;
-      void readName(here);
+  /** Names come from the map on screen: at once, and again when it is complete. Only what it does not know is asked. */
+  function read(at: Point) {
+    lookup.current?.abort();
+    const { signal } = lookup.current = new AbortController();
+    const { engine, map } = live.current!;
+    const look = () => {
+      const around = engine.readTiles(map);
+      const marked = named.current;
+      setVenues(venuesNear(at, around.venues));
+      if (!marked) return;
+      const proposal = namesAt(at, around);
+      if (marked.fixed) setNames((now) => ({ ...now, region: now.region || written.current.region ? now.region : proposal.region }));
+      else suggest(proposal);
+      return { ...proposal, fixed: marked.fixed };
+    };
+    look();
+    map.once('idle', () => {
+      if (signal.aborted) return;
+      const seen = look();
+      if (!seen || (seen.region && (seen.exact || seen.fixed))) return;
+      nameOf(at, signal).then((answer) => {
+        if (signal.aborted) return;
+        setNames((now) => ({
+          exact: now.exact || seen.fixed || written.current.exact ? now.exact : answer.exact,
+          region: now.region || written.current.region ? now.region : answer.region,
+        }));
+      }, () => { /* The place is as good without them, and they can be written. */ });
     });
-  });
-
-  async function readName(here: Point) {
-    reading.current?.abort();
-    const request = reading.current = new AbortController();
-    setNaming(true);
-    setNote('');
-    try {
-      // Ask once the map rests, not at every stop.
-      await new Promise((resolve) => setTimeout(resolve, 800));
-      if (request.signal.aborted) return;
-      const proposal = await nameOf(here, request.signal);
-      if (!request.signal.aborted) suggest(proposal);
-    } catch {
-      if (!request.signal.aborted) { suggest({ exact: '', region: '' }); setNote('No hem pogut trobar el nom. Escriu-lo tu mateix.'); }
-    } finally {
-      if (!request.signal.aborted) setNaming(false);
-    }
+    map.triggerRepaint();
   }
-  useEffect(() => () => reading.current?.abort(), []);
+
+  function choose(at: Point, next: { exact: string; region: string }, fixed: boolean, zoom = 0) {
+    const map = live.current?.map;
+    if (!map) return;
+    written.current = { exact: false, region: false };
+    touched.current = true;
+    named.current = { point: roundPoint(at), fixed };
+    setPoint(named.current.point);
+    setNames(next);
+    setNote('');
+    setEditing(false);
+    map.easeTo({ center: [at.lon, at.lat], zoom: Math.max(map.getZoom(), zoom), duration: 450, animate: !still() });
+  }
+  const pick = (venue: Named) => {
+    const { engine, map } = live.current!;
+    choose(venue.point, { exact: venue.name, region: namesAt(venue.point, engine.readTiles(map)).region }, true, 16);
+  };
 
   // The pin stays in the middle of the map that is left free by the sheet.
   useEffect(() => {
@@ -92,37 +154,78 @@ export function PlacePicker({ place, onChoose, onClose }: { place: Place; onChoo
 
   function go(found: Found) {
     const map = live.current?.map;
-    written.current = { exact: false, region: false };
-    reading.current?.abort();
-    setNaming(false);
-    setNote('');
-    setNames({ exact: found.exact, region: found.region });
-    const { lat, lon } = found.point;
-    if (found.broad) {
-      setPoint(undefined);
-      named.current = undefined;
-      if (found.bounds) map?.fitBounds(found.bounds, { padding: 24, animate: !fast() });
-      else map?.flyTo({ center: [lon, lat], zoom: 9, animate: !fast() });
+    const { exact, region, point: { lat, lon }, bounds } = found;
+    if (!found.broad) {
+      choose(found.point, { exact, region }, true);
+      map?.flyTo({ center: [lon, lat], zoom: exact ? 16.5 : 14.5, duration: 1200, animate: !still() });
       return;
     }
-    named.current = roundPoint(found.point);
-    setPoint(named.current);
-    map?.flyTo({ center: [lon, lat], zoom: found.exact ? 16.5 : 14.5, duration: 1200, animate: !fast() });
+    touched.current = true;
+    written.current = { exact: false, region: false };
+    named.current = undefined;
+    setPoint(undefined);
+    setNames({ exact, region });
+    setNote('');
+    if (bounds) map?.fitBounds(bounds, { padding: 24, animate: !still() });
+    else map?.flyTo({ center: [lon, lat], zoom: 9, animate: !still() });
   }
 
-  function locate() {
-    if (locating) return;
-    setNote('');
-    if (!navigator.geolocation) return setNote('Aquest navegador no pot dir on ets.');
-    setLocating(true);
-    navigator.geolocation.getCurrentPosition(({ coords }) => {
-      setLocating(false);
-      written.current = { exact: false, region: false };
-      live.current?.map.flyTo({ center: [coords.longitude, coords.latitude], zoom: coords.accuracy < 100 ? 17 : 15, duration: 1200, animate: !fast() });
+  // Where the device is: to bring the map there and to show it. It stays on this screen unless it is chosen.
+  const here = useRef<Point>(undefined);
+  const [located, setLocated] = useState(false);
+  const [dot] = useState(() => document.createElement('div'));
+  const marker = useRef<{ setLngLat: (at: [number, number]) => unknown }>(undefined);
+  const watching = useRef<number>(undefined);
+  const wanted = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  function showHere() {
+    const { engine, map } = live.current!;
+    if (dot.parentElement && marker.current) marker.current.setLngLat([here.current!.lon, here.current!.lat]);
+    else marker.current = engine.addPin(map, here.current!, dot, 'center');
+  }
+  function approach() {
+    if (!touched.current) live.current?.map.jumpTo({ center: [here.current!.lon, here.current!.lat], zoom: 16 });
+  }
+  function giveUp(text: string) {
+    clearTimeout(wanted.current);
+    if (wanted.current !== undefined) setNote(text);
+    wanted.current = undefined;
+    setLocating(false);
+  }
+  function watch() {
+    if (watching.current !== undefined) return;
+    watching.current = navigator.geolocation?.watchPosition(({ coords: { latitude: lat, longitude: lon } }) => {
+      const last = here.current;
+      here.current = { lat, lon };
+      setLocated(true);
+      if (!live.current) return;
+      showHere();
+      if (wanted.current !== undefined) { giveUp(''); chooseHere(); }
+      // The first answer is often a rough one.
+      else if (!last || metres(last, here.current) > 60) approach();
     }, (error) => {
-      setLocating(false);
-      setNote(error.code === error.PERMISSION_DENIED ? 'No tenim permís per saber on ets. Cerca el lloc o mou el mapa.' : 'No hem pogut trobar on ets. Cerca el lloc o mou el mapa.');
-    }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 });
+      if (error.code !== error.PERMISSION_DENIED) return;
+      stopWatching();
+      giveUp('No tenim permís per saber on ets.');
+    }, { enableHighAccuracy: true, maximumAge: 60000 });
+  }
+  function stopWatching() {
+    if (watching.current !== undefined) navigator.geolocation.clearWatch(watching.current);
+    watching.current = undefined;
+  }
+  useEffect(() => {
+    if (!place.point) watch();
+    return () => { stopWatching(); clearTimeout(wanted.current); };
+  }, []);
+
+  const chooseHere = () => choose(here.current!, noNames, false, 17);
+  function locate() {
+    setNote('');
+    if (here.current) return chooseHere();
+    if (locating) return;
+    setLocating(true);
+    wanted.current = setTimeout(() => giveUp('No hem pogut trobar on ets.'), 10000);
+    watch();
   }
 
   async function submit(event: FormEvent) {
@@ -144,8 +247,9 @@ export function PlacePicker({ place, onChoose, onClose }: { place: Place; onChoo
     written.current[field] = Boolean(value.trim());
     setNames((now) => ({ ...now, [field]: value }));
   };
-  const hint = state === 'loading' ? 'Obrint el mapa…' : state === 'ready' && !point ? 'Cerca un lloc o apropa el mapa per marcar el punt.' : '';
-  const empty = !names.exact.trim() && !names.region.trim() && !point;
+  const title = placeTitle({ ...names, point });
+  const byHand = editing || state === 'failed';
+  const others = venues.filter(({ name }) => name !== names.exact);
 
   return <MapDialog label="Tria el lloc" onClose={onClose}>
     <div className="map-box" ref={box} hidden={state === 'failed'} />
@@ -154,28 +258,41 @@ export function PlacePicker({ place, onChoose, onClose }: { place: Place; onChoo
       <p>Potser no hi ha connexió. Pots escriure el lloc i marcar-lo al mapa un altre dia.</p>
       <button type="button" className="button secondary" onClick={retry}>Torna-ho a provar</button>
     </div> : <>
-      <div className={`map-aim${moving ? ' moving' : ''}${point ? '' : ' far'}`} data-ready={state === 'ready'} aria-hidden="true"><Pin /></div>
-      <Search near={() => { const at = live.current?.map.getCenter(); return at ? { lat: at.lat, lon: at.lng } : { lat: 41.75, lon: 1.75 }; }} onFound={go} />
+      <div className={`map-aim${moving ? ' moving' : ''}`} hidden={!point || state !== 'ready'} aria-hidden="true"><Pin /></div>
+      <Search onFound={go} near={() => { const at = live.current?.map.getCenter(); return at ? { lat: at.lat, lon: at.lng } : { lat: 41.75, lon: 1.75 }; }}
+        known={(text, near) => live.current ? match(text, near, live.current.engine.readTiles(live.current.map)).map((one): Found => ({
+          id: `${one.kind}${one.point.lat},${one.point.lon}`, title: one.name, detail: one.town, point: one.point, broad: false,
+          ...(isTown(one) ? { exact: '', region: one.name } : { exact: one.name, region: one.town }),
+        })) : []} />
       <div className="map-tools">
         <ZoomButtons live={live} />
         <button type="button" className="map-round" aria-label="On soc" aria-busy={locating} disabled={state !== 'ready'} onClick={locate}><Icon name="locate" size={20} /></button>
       </div>
       <MapCredits />
     </>}
+    {createPortal(<span className="map-here" />, dot)}
     <button type="button" className="map-round map-close" aria-label="Tanca" onClick={onClose}><Icon name="close" size={20} /></button>
     <form className="map-sheet" ref={sheet} onSubmit={submit}>
-      <p className="map-note" role="status">{note || hint}</p>
-      <div className="map-names" data-naming={naming || moving}>
-        <label><span>Lloc</span><input value={names.exact} maxLength={160} placeholder={naming ? 'Buscant el nom…' : 'Nom del lloc'} autoComplete="off" onChange={(event) => write('exact', event.target.value)} /></label>
-        <label><span>Zona</span><input value={names.region} maxLength={100} placeholder="Població o comarca" autoComplete="off" onChange={(event) => write('region', event.target.value)} /></label>
-      </div>
-      <p className="sr-only" role="status">{!naming && !moving && point ? `Punt marcat: ${[names.exact, names.region].filter(Boolean).join(', ') || 'sense nom'}` : ''}</p>
-      <button className="button primary wide" disabled={saving || moving || empty}>Fes servir aquest lloc</button>
+      {byHand ? <div className="map-names">
+        <input value={names.exact} maxLength={160} placeholder="Nom del lloc" aria-label="Nom del lloc" autoComplete="off" autoFocus={editing} onChange={(event) => write('exact', event.target.value)} />
+        <input value={names.region} maxLength={100} placeholder="Població" aria-label="Població" autoComplete="off" onChange={(event) => write('region', event.target.value)} />
+      </div> : <div className="map-chosen" aria-live="polite">
+        <div><h2>{title || 'On va ser?'}</h2>
+          <p>{title ? names.exact && names.region : note ? '' : state === 'loading' ? 'Obrint el mapa…' : 'Cerca el lloc o toca’l al mapa.'}</p></div>
+        <button type="button" className="plain-button" aria-label={title ? 'Canvia el nom' : 'Escriu el lloc'} onClick={() => setEditing(true)}><Icon name="edit" size={20} /></button>
+      </div>}
+      {note && <p className="map-note" role="status">{note}</p>}
+      {!byHand && (others.length > 0 || (located && !title)) && <ul className="map-venues" aria-label="Llocs a prop">
+        {located && !title && <li><button type="button" onClick={chooseHere}><span className="map-here" />On soc ara</button></li>}
+        {others.map((venue) => <li key={`${venue.name}${venue.point.lat}`}><button type="button" onClick={() => pick(venue)}>{venue.name}</button></li>)}
+      </ul>}
+      {(title || byHand) && <button className="button primary wide" disabled={saving || moving || !title}>Fes servir aquest lloc</button>}
     </form>
   </MapDialog>;
 }
 
-function Search({ near, onFound }: { near: () => Point; onFound: (found: Found) => void }) {
+/** `known` are the names of the map on screen: they answer at once, also when the search server does not. */
+function Search({ near, known, onFound }: { near: () => Point; known: (text: string, near: Point) => Found[]; onFound: (found: Found) => void }) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   const [text, setText] = useState('');
@@ -190,10 +307,16 @@ function Search({ near, onFound }: { near: () => Point; onFound: (found: Found) 
     setResults(undefined);
     setFailed(false);
     setActive(-1);
-    if (query.length < 3) return;
+    if (query.length < 2) return;
     const request = new AbortController();
-    const wait = setTimeout(() => searchPlaces(query, near(), request.signal).then(setResults, () => { if (!request.signal.aborted) setFailed(true); }), 700);
-    return () => { clearTimeout(wait); request.abort(); };
+    let mine: Found[] = [];
+    const first = setTimeout(() => { mine = known(query, near()); if (mine.length) setResults(mine); }, 200);
+    const wait = query.length < 3 ? undefined : setTimeout(() => searchPlaces(query, near(), request.signal).then((more) => {
+      // Below the ones already shown, so that nothing moves under the finger.
+      const other = more.filter((one) => !mine.some((had) => plain(had.title) === plain(one.title) && metres(had.point, one.point) < 2000));
+      setResults([...mine, ...other].slice(0, 7));
+    }).catch(() => { if (!request.signal.aborted) setFailed(true); }), 700);
+    return () => { clearTimeout(first); clearTimeout(wait); request.abort(); };
   }, [query]);
 
   function choose(found: Found) {
@@ -210,7 +333,7 @@ function Search({ near, onFound }: { near: () => Point; onFound: (found: Found) 
     setOpen(true);
     setActive((now) => (now + (event.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length);
   }
-  const shown = open && Boolean(results || failed);
+  const shown = open && (query.length > 2 || Boolean(results));
   return <div className="map-search" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
     <div className="map-search-field"><Icon name="search" size={20} />
       <input ref={input} type="search" enterKeyHint="search" placeholder="Cerca un lloc" aria-label="Cerca un lloc" autoComplete="off" spellCheck={false} value={text}
@@ -224,7 +347,7 @@ function Search({ near, onFound }: { near: () => Point; onFound: (found: Found) 
       </li>)}
     </ul>
     <p role="status" className={shown && !results?.length ? 'map-search-none' : 'sr-only'}>
-      {!shown ? '' : failed ? 'La cerca no respon. Mou el mapa o escriu el lloc.' : results?.length ? `${results.length} llocs trobats` : 'Cap lloc amb aquest nom.'}
+      {!shown ? '' : results?.length ? `${results.length} llocs trobats` : failed ? 'La cerca no respon. Busca’l al mapa o escriu-lo.' : results ? 'Cap lloc amb aquest nom.' : 'Cercant…'}
     </p>
   </div>;
 }

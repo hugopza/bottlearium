@@ -21,3 +21,9 @@ export function metres(a: Point, b: Point) {
   const rad = Math.PI / 180;
   return Math.hypot((a.lat - b.lat) * 111320, (a.lon - b.lon) * 111320 * Math.cos(a.lat * rad));
 }
+
+/** How a place is called: by its name, else its town. */
+export const placeTitle = ({ exact, region, point }: PublicPlace) => exact?.trim() || region?.trim() || (point ? 'Lloc marcat al mapa' : '');
+
+/** For comparing names: without accents or capitals. */
+export const plain = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();

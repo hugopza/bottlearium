@@ -72,3 +72,11 @@ Loaded only when somebody opens a map. Until then the app does not contact any o
 | --- | --- | --- | --- |
 | react and react-dom 19.3.1 (Meta) | The interface | MIT | https://github.com/facebook/react |
 | @supabase/supabase-js 2.121.0 | Signing in and syncing; loaded only when a server is configured | MIT | https://github.com/supabase/supabase-js |
+
+# Style of the maps
+
+| File | Licence | Source |
+| --- | --- | --- |
+| `src/place/liberty.json`: Liberty, by OpenFreeMap, an unmodified copy of 31 December 2026 | BSD-3-Clause (code), CC BY 3.0 (design) and MIT (changes of OpenFreeMap) | https://tiles.openfreemap.org/styles/liberty, https://github.com/hyperknot/openfreemap-styles, from https://github.com/maputnik/osm-liberty |
+
+`src/place/style.ts` adapts it. Tiles, letters, icons (Maki, CC0) and relief (Natural Earth, public domain) are loaded from OpenFreeMap.

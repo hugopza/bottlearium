@@ -1,4 +1,4 @@
-import { metres } from './place.ts';
+import { metres, plain } from './place.ts';
 import type { Point } from './place.ts';
 
 // The only file that knows the search provider: replace it here if Photon ever stops answering.
@@ -18,11 +18,15 @@ const stops = new Set(['bus_stop', 'stop', 'platform']);
 const countries = new Intl.DisplayNames('ca', { type: 'region' });
 const answers = new Map<string, Feature[]>();
 
-async function ask(path: string, signal?: AbortSignal) {
+// When it does not answer it is left alone for a while: the map itself already knows most names.
+let restUntil = 0;
+
+async function ask(path: string, signal: AbortSignal, patience?: number) {
   const known = answers.get(path);
   if (known) return known;
-  const limit = AbortSignal.timeout(8000);
-  const response = await fetch(server + path, { signal: signal ? AbortSignal.any([signal, limit]) : limit, credentials: 'omit', referrerPolicy: 'strict-origin-when-cross-origin' });
+  if (patience && Date.now() < restUntil) throw new Error('Geocoder resting');
+  const response = await fetch(server + path, { signal: AbortSignal.any([signal, AbortSignal.timeout(patience ?? 8000)]), credentials: 'omit', referrerPolicy: 'strict-origin-when-cross-origin' })
+    .catch((error) => { if (!signal.aborted) restUntil = Date.now() + 60000; throw error; });
   if (!response.ok) throw new Error(`Geocoder ${response.status}`);
   const { features: all } = await response.json() as { features: Feature[] };
   const features = all.filter(({ properties: p }) => !stops.has(p.osm_value ?? '') && p.osm_key !== 'public_transport');
@@ -36,7 +40,6 @@ async function ask(path: string, signal?: AbortSignal) {
   return features;
 }
 
-export const plain = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 const join = (...parts: (string | undefined)[]) => parts.filter((part, index) => part && parts.indexOf(part) === index).join(', ');
 const wide = new Set(['city', 'county', 'state', 'country']);
 
@@ -70,7 +73,7 @@ export async function searchPlaces(text: string, near: Point, signal: AbortSigna
   // The view only tips the order, so a tenth of a degree (some 10 km) is enough to send.
   const query = new URLSearchParams({ q: text.trim(), limit: '8', lang: 'default', lat: near.lat.toFixed(1), lon: near.lon.toFixed(1) });
   const seen = new Set<string>();
-  return (await ask(`/api/?${query}`, signal)).map(found).filter(({ title, detail }) => {
+  return (await ask(`/api/?${query}`, signal, 4000)).map(found).filter(({ title, detail }) => {
     const key = `${title}|${detail}`;
     if (!title || seen.has(key)) return false;
     seen.add(key);
@@ -94,7 +97,7 @@ export function propose(point: Point, features: Feature[]) {
 export async function nameOf(point: Point, signal: AbortSignal) {
   // The provider only gets the point to some 10 m. With a few more answers, the nearest is still chosen here, from the real one.
   const query = new URLSearchParams({ lat: point.lat.toFixed(4), lon: point.lon.toFixed(4), limit: '10', lang: 'default' });
-  return propose(point, await ask(`/reverse?${query}`, signal));
+  return propose(point, await ask(`/reverse?${query}`, signal, 2500));
 }
 
 /** Where a written zone is, from its name alone. */

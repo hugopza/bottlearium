@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { findZone } from './geocoder.ts';
+import { placeTitle } from './place.ts';
 import type { PublicPlace } from './place.ts';
 import { Icon } from '../ui.tsx';
 import { MapCredits, MapDialog, Pin, useMap, ZoomButtons } from './parts.tsx';
@@ -17,20 +19,28 @@ function useObjectUrl(blob?: Blob) {
   return url;
 }
 
+/** The name of a place over its piece of map, if there is one. */
+export function PlaceSummary({ place, children }: { place: PublicPlace & { picture?: Blob }; children?: ReactNode }) {
+  const picture = useObjectUrl(place.picture);
+  return <>
+    {place.picture && <span className="place-picture">{picture && <img src={picture} alt="" />}<Pin /><small>© OpenMapTiles © OpenStreetMap</small></span>}
+    <span className="place-row">{!place.picture && <Icon name="pin" size={20} />}
+      <span className="place-words"><strong>{placeTitle(place)}</strong>{place.exact && place.region && <span>{place.region}</span>}</span>{children}</span>
+  </>;
+}
+
 /** The place inside a memory. It never contacts anyone: the provider is only reached when the map is opened. */
 export function PlaceCard({ place }: { place?: PublicPlace & { picture?: Blob } }) {
   const [open, setOpen] = useState(false);
   const picture = useObjectUrl(place?.picture);
   if (!place || !(place.region || place.exact || place.point)) return null;
   const { exact, region, point } = place;
-  const title = exact || region || 'Lloc marcat al mapa';
-  const words = <span className="place-words"><strong>{title}</strong>{exact && region && <span>{region}</span>}</span>;
+  const title = placeTitle(place);
   // A name with neither point nor zone cannot be shown on a map.
-  if (!point && !region) return <p className="place-card"><span className="place-row"><Icon name="pin" size={20} />{words}</span></p>;
+  if (!point && !region) return <p className="place-card"><PlaceSummary place={place} /></p>;
   return <>
     <button type="button" className="place-card" aria-label={`Obre el mapa: ${[exact, region].filter(Boolean).join(', ') || title}`} onClick={() => setOpen(true)}>
-      {place.picture && <span className="place-picture">{picture && <img src={picture} alt="" />}<Pin /><small>© OpenMapTiles © OpenStreetMap</small></span>}
-      <span className="place-row">{!place.picture && <Icon name="pin" size={20} />}{words}<span className="place-open">Mapa<Icon name="arrow" size={16} /></span></span>
+      <PlaceSummary place={place}><span className="place-open">Mapa<Icon name="arrow" size={16} /></span></PlaceSummary>
     </button>
     {open && <PlaceViewer place={place} title={title} picture={picture} onClose={() => setOpen(false)} />}
   </>;

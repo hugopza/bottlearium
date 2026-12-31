@@ -412,7 +412,7 @@ function MemoryFields({ record, bottleLabel, busy, compact }: {
           </select>{sharing.audience === 'followers' && <small>{meaning.followers()}</small>}</label>
           <label>Precisió del lloc <select value={sharing.precision}
             onChange={(event) => setSharing({ ...sharing, precision: event.target.value as Sharing['precision'] })}>
-            <option value="none">Cap</option><option value="region">Zona</option><option value="exact">Exacte</option>
+            <option value="none">Cap</option><option value="region">Població</option><option value="exact">Exacte</option>
           </select></label>
         </div>
         <div className="share-preview">

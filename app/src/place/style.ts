@@ -1,54 +1,57 @@
-import type { ExpressionSpecification, LayerSpecification, StyleSpecification } from 'maplibre-gl';
+import type { ExpressionSpecification, FilterSpecification, LayerSpecification, StyleSpecification, SymbolLayerSpecification } from 'maplibre-gl';
+import liberty from './liberty.json';
+import { foodShops, landmarks, venueClasses } from './around.ts';
 
-// Our own quiet style over the OpenMapTiles schema that OpenFreeMap serves: the colours of the app and names in Catalan.
-const c = {
-  land: '#f3efe4', built: '#ece6d9', green: '#dfe5d0', water: '#c4d6d5', building: '#e3dccd',
-  road: '#fffdf8', edge: '#ddd5c4', main: '#f8ecd2', rail: '#cfc7b7', border: '#b9b3a3',
-  ink: '#3f463c', soft: '#777b6e', sea: '#648588', venue: '#8a6f45', halo: '#f8f6f0',
-};
+// OpenFreeMap's "Liberty", from an untouched copy (liberty.json), so that a change over there cannot break the map here.
+// Only this file changes it: names in Catalan, sizes for a phone, flat buildings, and the venues worth a memory instead of all.
+const original = liberty as unknown as StyleSpecification;
 const name: ExpressionSpecification = ['coalesce', ['get', 'name:ca'], ['get', 'name:latin'], ['get', 'name']];
-const by = (...stops: number[]): ExpressionSpecification => ['interpolate', ['exponential', 1.5], ['zoom'], ...stops] as unknown as ExpressionSpecification;
-const kind = (...classes: string[]): ExpressionSpecification => ['match', ['get', 'class'], classes, true, false];
-const base = { source: 'map' } as const;
-const round = { 'line-cap': 'round', 'line-join': 'round' } as const;
-const halo = { 'text-halo-color': c.halo, 'text-halo-width': 1.4 } as const;
+const sizes: Record<string, ExpressionSpecification> = {
+  'highway-name-minor': ['interpolate', ['linear'], ['zoom'], 15, 11.5, 18, 14.5],
+  'highway-name-major': ['interpolate', ['linear'], ['zoom'], 13, 11.5, 18, 15.5],
+  label_other: ['interpolate', ['linear'], ['zoom'], 8, 9, 12, 10.5, 16, 12.5],
+  label_village: ['interpolate', ['linear'], ['zoom'], 7, 11, 11, 13.5, 15, 17],
+  label_town: ['interpolate', ['linear'], ['zoom'], 7, 12.5, 11, 15.5, 15, 19],
+};
+const left = /^(poi_|building-3d$|road_one_way)/;
 
-const road = (id: string, classes: string[], minzoom: number, width: ExpressionSpecification, edge: ExpressionSpecification, color = c.road): LayerSpecification[] => [
-  { ...base, id: `${id}-edge`, type: 'line', 'source-layer': 'transportation', minzoom, filter: kind(...classes), layout: round, paint: { 'line-color': c.edge, 'line-width': edge } },
-  { ...base, id, type: 'line', 'source-layer': 'transportation', minzoom, filter: kind(...classes), layout: round, paint: { 'line-color': color, 'line-width': width } },
-];
-const town = (id: string, classes: string[], minzoom: number, maxzoom: number, size: ExpressionSpecification, font = 'Noto Sans Regular', color = c.ink): LayerSpecification => ({
-  ...base, id, type: 'symbol', 'source-layer': 'place', minzoom, maxzoom, filter: kind(...classes),
-  layout: { 'text-field': name, 'text-font': [font], 'text-size': size, 'text-max-width': 8, 'symbol-sort-key': ['get', 'rank'] },
-  paint: { 'text-color': color, ...halo },
+export const venueFilter = ['all', ['has', 'name'], ['any',
+  ['match', ['get', 'class'], [...venueClasses.table, ...venueClasses.shop], true, false],
+  ['all', ['==', ['get', 'class'], 'shop'], ['match', ['get', 'subclass'], foodShops, true, false]]]] as unknown as ExpressionSpecification;
+export const landmarkFilter = ['all', ['has', 'name'], ['match', ['get', 'class'], landmarks, true, false], ['!=', ['get', 'subclass'], 'tram_stop']] as unknown as ExpressionSpecification;
+
+/** How far each one is seen from: the best known of every corner first, and all of them from close up. */
+const venue = (id: string, filter: ExpressionSpecification, ranks: number[], size: number, layout: SymbolLayerSpecification['layout'], color: string): SymbolLayerSpecification => ({
+  id, type: 'symbol', source: 'openmaptiles', 'source-layer': 'poi', minzoom: 14,
+  filter: ['all', filter, ['<=', ['get', 'rank'], ['step', ['zoom'], ...ranks]]] as unknown as FilterSpecification,
+  layout: {
+    'icon-image': ['get', 'class'], 'icon-size': ['interpolate', ['linear'], ['zoom'], 14, size * .8, 18, size * 1.15], 'icon-padding': 4,
+    'text-field': name, 'text-max-width': 8, 'text-anchor': 'top', 'text-offset': [0, .8], 'text-optional': true, 'symbol-sort-key': ['get', 'rank'], ...layout,
+  },
+  paint: { 'text-color': color, 'text-halo-color': '#fff', 'text-halo-width': 1.4 },
 });
+export const venueLayers = ['landmark', 'venue'];
+
+const kept = original.layers.filter(({ id }) => !left.test(id)).map((layer): LayerSpecification => {
+  if (layer.id === 'building') { const { maxzoom, ...flat } = layer; return flat as LayerSpecification; }
+  if (layer.type !== 'symbol' || !JSON.stringify(layer.layout?.['text-field'] ?? '').includes('name_en')) return layer;
+  return { ...layer, layout: { ...layer.layout, 'text-field': name, ...(sizes[layer.id] && { 'text-size': sizes[layer.id] }) } };
+});
+const towns = kept.findIndex(({ id }) => id === 'airport');
 
 export const style: StyleSpecification = {
-  version: 8,
-  sources: { map: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' } },
-  glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+  ...original,
+  sources: {
+    ...original.sources,
+    // The same tiles from further away: the towns around and their limits, which a close view does not bring.
+    around: { type: 'vector', url: 'https://tiles.openfreemap.org/planet', maxzoom: 11 },
+  },
   layers: [
-    { id: 'land', type: 'background', paint: { 'background-color': c.land } },
-    { ...base, id: 'built', type: 'fill', 'source-layer': 'landuse', filter: kind('residential', 'commercial', 'industrial', 'retail'), paint: { 'fill-color': c.built, 'fill-opacity': by(8, 1, 15, .55) } },
-    { ...base, id: 'wood', type: 'fill', 'source-layer': 'landcover', filter: kind('wood', 'grass'), paint: { 'fill-color': c.green, 'fill-opacity': .75, 'fill-antialias': false } },
-    { ...base, id: 'park', type: 'fill', 'source-layer': 'park', paint: { 'fill-color': c.green, 'fill-opacity': .35 } },
-    { ...base, id: 'water', type: 'fill', 'source-layer': 'water', paint: { 'fill-color': c.water } },
-    { ...base, id: 'river', type: 'line', 'source-layer': 'waterway', minzoom: 8, layout: round, paint: { 'line-color': c.water, 'line-width': by(8, .5, 16, 4) } },
-    { ...base, id: 'building', type: 'fill', 'source-layer': 'building', minzoom: 14, paint: { 'fill-color': c.building, 'fill-opacity': by(14, 0, 15.5, .9) } },
-    { ...base, id: 'pier', type: 'line', 'source-layer': 'transportation', minzoom: 13, filter: kind('pier'), paint: { 'line-color': c.land, 'line-width': by(13, 1, 17, 7) } },
-    { ...base, id: 'path', type: 'line', 'source-layer': 'transportation', minzoom: 14.5, filter: kind('path', 'track'), layout: round, paint: { 'line-color': c.edge, 'line-width': by(14, .6, 18, 2.4), 'line-dasharray': [2, 1.8] } },
-    { ...base, id: 'rail', type: 'line', 'source-layer': 'transportation', minzoom: 10, filter: kind('rail'), paint: { 'line-color': c.rail, 'line-width': by(10, .6, 17, 2.2) } },
-    ...road('street', ['minor', 'service'], 12.5, by(12.5, .6, 15, 3.2, 18, 13), by(12.5, .9, 15, 4.4, 18, 15)),
-    ...road('avenue', ['tertiary', 'secondary'], 9, by(9, .5, 13, 2.6, 18, 17), by(9, .9, 13, 3.8, 18, 19)),
-    ...road('highway', ['primary', 'trunk', 'motorway'], 6, by(6, .5, 10, 1.8, 13, 3.6, 18, 20), by(6, .8, 10, 2.8, 13, 5, 18, 22), c.main),
-    { ...base, id: 'border', type: 'line', 'source-layer': 'boundary', filter: ['all', ['<=', ['get', 'admin_level'], 4], ['!=', ['get', 'maritime'], 1]], paint: { 'line-color': c.border, 'line-width': by(4, .7, 12, 1.4), 'line-dasharray': [3, 2] } },
-    { ...base, id: 'sea-name', type: 'symbol', 'source-layer': 'water_name', filter: ['==', ['geometry-type'], 'Point'], layout: { 'text-field': name, 'text-font': ['Noto Sans Italic'], 'text-size': 12, 'text-max-width': 7 }, paint: { 'text-color': c.sea, 'text-halo-color': c.water, 'text-halo-width': 1 } },
-    { ...base, id: 'street-name', type: 'symbol', 'source-layer': 'transportation_name', minzoom: 14.5, filter: kind('minor', 'service', 'tertiary', 'secondary', 'primary', 'path'), layout: { 'symbol-placement': 'line', 'text-field': name, 'text-font': ['Noto Sans Regular'], 'text-size': by(14, 10.5, 18, 13.5), 'symbol-spacing': 320 }, paint: { 'text-color': c.soft, ...halo } },
-    { ...base, id: 'venue', type: 'symbol', 'source-layer': 'poi', minzoom: 16, filter: ['all', ['has', 'name'], ['<=', ['get', 'rank'], 30], ['!=', ['get', 'class'], 'bus']], layout: { 'text-field': name, 'text-font': ['Noto Sans Regular'], 'text-size': 11, 'text-max-width': 8, 'text-padding': 8, 'symbol-sort-key': ['get', 'rank'] }, paint: { 'text-color': c.venue, ...halo } },
-    town('quarter', ['suburb', 'quarter', 'neighbourhood', 'hamlet'], 12.5, 17, by(12, 10.5, 16, 13), 'Noto Sans Regular', c.soft),
-    town('village', ['village'], 9.5, 16, by(9, 10.5, 14, 15)),
-    town('town', ['town'], 7.5, 16, by(7, 10.5, 14, 17)),
-    town('city', ['city'], 4, 15, by(4, 11, 12, 19), 'Noto Sans Bold'),
-    town('country', ['country'], 1, 7, by(2, 11, 6, 15), 'Noto Sans Bold', c.soft),
+    ...kept.slice(0, towns),
+    venue('landmark', landmarkFilter, [1, 15, 4, 16, 10, 17, 1000], .9, { 'text-font': ['Noto Sans Italic'], 'text-size': 11.5 }, '#5b5f66'),
+    venue('venue', venueFilter, [3, 15, 20, 16, 1000], 1.1, { 'text-font': ['Noto Sans Regular'], 'text-size': ['interpolate', ['linear'], ['zoom'], 15, 12, 18, 14] }, '#33373d'),
+    ...kept.slice(towns),
+    // Not to be seen: a source is only loaded if a layer needs it.
+    { id: 'around', type: 'line', source: 'around', 'source-layer': 'boundary', minzoom: 12, paint: { 'line-opacity': 0 } },
   ],
 };
