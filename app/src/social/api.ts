@@ -47,6 +47,18 @@ export type Post = {
 
 export type PostComment = { id: string; author: PersonRef; text: string; createdAt: string; mine: boolean };
 
+/** Something others did around the user. `at` is the time of the latest, when there are several together. */
+export type Activity = { id: string; at: string } & (
+  | { kind: 'like'; person: PersonRef; others: number; post: ActivityPost }
+  | { kind: 'comment'; person: PersonRef; text: string; post: ActivityPost }
+  | { kind: 'follow'; person: PersonRef & Pick<Person, 'isPrivate' | 'relation'> }
+  | { kind: 'accepted'; person: PersonRef }
+);
+/** Enough to recognise the post: its photo or, without one, its bottle. */
+export type ActivityPost = { id: string; title: string; picture?: Picture; bottle?: BottleView };
+/** How many people wait for an answer and how much activity is unseen. 100 means more than 99. */
+export type News = { requests: number; activity: number };
+
 export type Page<T> = { items: T[]; next?: string };
 
 export type ProfileChanges = { name?: string; handle?: string; bio?: string; avatar?: Picture | null; isPrivate?: boolean };
@@ -78,6 +90,11 @@ export interface SocialApi {
   unfollow(personId: string): Promise<void>;
   requests(): Promise<Person[]>;
   answerRequest(personId: string, accept: boolean): Promise<void>;
+  /** Likes (together for each post), comments, new followers and accepted requests, newest first. Never the user's own. */
+  activity(after?: string): Promise<Page<Activity>>;
+  news(): Promise<News>;
+  /** Everything up to that `at` has been seen. */
+  seeActivity(until: string): Promise<void>;
   block(personId: string): Promise<void>;
   /** The follows ended by the block do not come back. */
   unblock(personId: string): Promise<void>;

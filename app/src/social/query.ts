@@ -79,7 +79,11 @@ type Item = { id: string };
 const isItem = (value: unknown, id: string): value is Item => Boolean(value) && (value as Item).id === id;
 
 function patch(id: string, change: (item: never) => object) {
-  const apply = (value: unknown) => isItem(value, id) ? { ...value, ...change(value as never) } : value;
+  const apply = (value: unknown): unknown => {
+    if (isItem(value, id)) return { ...value, ...change(value as never) };
+    const person = (value as { person?: unknown } | undefined)?.person; // Who did something, in the activity.
+    return isItem(person, id) ? { ...value as object, person: apply(person) } : value;
+  };
   for (const [key, entry] of cache) {
     const { value } = entry;
     if (Array.isArray(value)) cache.set(key, { ...entry, value: value.map(apply) });

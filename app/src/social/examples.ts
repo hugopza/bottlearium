@@ -31,6 +31,8 @@ export type ExamplePerson = {
   follows: string[];
   /** How this person relates to the user from the start. */
   toUser?: 'follower' | 'request';
+  /** Since when. */
+  toUserAt?: string;
   bottles: BottleView[];
   /** Bottle ids, in the order of the shelf. */
   favorites: string[];
@@ -56,10 +58,22 @@ function cellar(person: string, labels: Label[]): BottleView[] {
 const ids = (person: string, positions: number[]) => positions.map((position) => `${person}-${position}`);
 const photo = (name: string) => `/examples/${name}.webp`;
 
+/** What followers leave on the example memories, by memory, once the user shares them: who and how many minutes later. Never on the user's own. */
+export const exampleReactions: Record<string, { likes: { by: string; after: number }[]; comments: { by: string; text: string; after: number }[] }> = {
+  'example-memory-1': {
+    likes: [{ by: 'example-laia', after: 1 }, { by: 'example-marc', after: 3 }],
+    comments: [{ by: 'example-marc', text: 'Aquesta llum només la fa el Priorat.', after: 2 }],
+  },
+  'example-memory-2': {
+    likes: [{ by: 'example-laia', after: 1 }],
+    comments: [{ by: 'example-laia', text: 'Guarda’m lloc a l’ombra.', after: 2 }],
+  },
+};
+
 export const examplePeople: ExamplePerson[] = [
   {
     id: 'example-laia', handle: 'laia.costa', name: 'Laia Costa', bio: 'Vins de costa i sobretaules llargues.',
-    follows: ['example-marc', 'example-claudia', 'example-nora'], toUser: 'follower',
+    follows: ['example-marc', 'example-claudia', 'example-nora'], toUser: 'follower', toUserAt: '2026-12-29T18:10:00Z',
     bottles: cellar('laia', [
       ['Finestra de Sal', 'white', 'Empordà', '2023', 'Vinyes de la Rasa'],
       ['Llinda de Boira', 'red', 'Priorat', '2021', 'Celler del Llindar'],
@@ -105,7 +119,7 @@ export const examplePeople: ExamplePerson[] = [
   },
   {
     id: 'example-marc', handle: 'marc.vidal', name: 'Marc Vidal', bio: 'Negres de llicorella i alguna escapada.',
-    follows: ['example-laia', 'example-pau'], toUser: 'follower',
+    follows: ['example-laia', 'example-pau'], toUser: 'follower', toUserAt: '2026-12-27T11:45:00Z',
     bottles: cellar('marc', [
       ['Llinda de Boira', 'red', 'Priorat', '2021', 'Celler del Llindar'],
       ['Tossal del Silenci', 'red', 'Priorat', '2018', 'Celler del Llindar'],
@@ -195,7 +209,7 @@ export const examplePeople: ExamplePerson[] = [
   },
   {
     id: 'example-nora', handle: 'nora.pla', name: 'Nora Pla', bio: 'Llibreta de tast, per als de casa.', isPrivate: true,
-    follows: ['example-laia'], toUser: 'request',
+    follows: ['example-laia'], toUser: 'request', toUserAt: '2026-12-30T20:05:00Z',
     bottles: cellar('nora', [
       ['Garbí Lent', 'white', 'Alella', '2022'],
       ['Set Marges', 'red', 'Priorat', '2016'],

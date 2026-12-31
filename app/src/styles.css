@@ -41,7 +41,7 @@ small { font-size: .82rem; line-height: 1.35; color: var(--muted); }
   padding-inline: max(var(--gutter), env(safe-area-inset-left)) max(var(--gutter), env(safe-area-inset-right));
 }
 .header-inner { min-height: 60px; display: flex; align-items: center; justify-content: space-between; }
-.header-inner .plain-button { margin-right: -10px; }
+.header-actions { display: flex; margin-right: -10px; }
 .wordmark { display: flex; align-items: center; min-height: 44px; }
 .plain-button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ink); flex: none; }
 .plain-button:active { opacity: .5; }
