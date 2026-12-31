@@ -1,5 +1,6 @@
 // readAppearance(photos) reads on the device what the drawn bottle copies from the real one, in a throw-away worker.
 import type { Appearance, LabelPicture } from '../model.ts';
+import { bottleModel } from '../models.ts';
 import type { Answer, Question } from './worker.ts';
 
 export { suggestCategory } from './category.ts';
@@ -31,7 +32,7 @@ export async function readBackLabel(back: Blob, { profile, label }: Appearance =
 }
 
 function ask(question: Question, signal?: AbortSignal) {
-  const turn = waiting.then(() => read(question, signal));
+  const turn = waiting.then(bottleModel).then(() => read(question, signal));
   waiting = turn.catch(() => {});
   return turn;
 }

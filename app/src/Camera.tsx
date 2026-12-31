@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Photo } from './model.ts';
+import { fetchModels } from './models.ts';
 import { capturePhoto, nextScan, scanTitles } from './photos.ts';
 import type { ScanKind, ScanPhotos } from './photos.ts';
 import { ScanStrip } from './ScanPhotos.tsx';
@@ -35,6 +36,7 @@ export function Camera({ photos, only, onPhoto, onDone, onClose }: {
     let generation = 0;
     let stream: MediaStream | undefined;
     modal.showModal();
+    fetchModels();
     modal.focus(); // Not the close button, which would open with a ring around it.
 
     function release() {

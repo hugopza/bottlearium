@@ -1,6 +1,6 @@
 import type { Category } from '../model.ts';
 
-export type Line = { text: string; score: number; x: number; y: number; width: number; height: number };
+export type Line = { text: string; score: number; x: number; y: number; width: number; height: number; angle?: number };
 export type Field<T> = { value: T; confidence: number; review: boolean };
 export type Fields = {
   name?: Field<string>; producer?: Field<string>; vintage?: Field<string>; origin?: Field<string>;

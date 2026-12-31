@@ -1,4 +1,5 @@
 // readLabel(photo) reads a label on the device, in a throw-away worker that loads the models on demand.
+import { readerModels } from '../models.ts';
 import type { Known, ReadErrorCode, Reading } from './types.ts';
 
 export { findOwned } from './match.ts';
@@ -16,8 +17,9 @@ export class ReadError extends Error {
 
 let cancelCurrent: (() => void) | undefined; // only one reading (and one worker) at a time
 
-export function readLabel(blob: Blob, { signal, timeout = 90000, modelsUrl = '/models/', knownProducers = [], knownNames = [] }:
+export async function readLabel(blob: Blob, { signal, timeout = 90000, modelsUrl = '/models/', knownProducers = [], knownNames = [] }:
   Partial<Known> & { signal?: AbortSignal; timeout?: number; modelsUrl?: string } = {}): Promise<Reading> {
+  await readerModels();
   cancelCurrent?.();
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new ReadError('aborted'));

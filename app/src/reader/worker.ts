@@ -1,13 +1,17 @@
 // PP-OCRv5 mobile detection + recognition directly on onnxruntime-web (WASM only, no OpenCV).
 import * as ort from 'onnxruntime-web/wasm';
 import wasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url';
+import { bands, halve, strip } from './bands.ts';
+import type { Band } from './bands.ts';
 import { extractLabel } from './fields.ts';
 import { assessQuality } from './quality.ts';
+import type { Pixels } from '../appearance/image.ts';
 import type { Known, Line, ReadErrorCode, Reading } from './types.ts';
 
 const MAX_SIDE = 1600;
 const DET_SIDE = 1280;
-type Box = { cx: number; cy: number; w: number; h: number; angle: number };
+// Below this score a short line is looked at again, with other margins and wider letters. In a paragraph one word matters little.
+const UNSURE = 0.92, SHORT = 14, AGAIN = 8;
 
 const failure = (code: ReadErrorCode, message: string) => Object.assign(new Error(message), { code });
 
@@ -31,9 +35,11 @@ async function download(urls: string[]) {
 const canvas = (width: number, height: number) => new OffscreenCanvas(Math.max(1, Math.round(width)), Math.max(1, Math.round(height)));
 const context = (target: OffscreenCanvas) => target.getContext('2d', { willReadFrequently: true })!;
 
-// RGBA canvas to an NCHW float tensor in BGR order, as the Paddle models expect.
-function tensor(source: OffscreenCanvas, mean: number[], std: number[], width = source.width) {
-  const data = context(source).getImageData(0, 0, source.width, source.height).data;
+const pixels = (source: OffscreenCanvas): Pixels => context(source).getImageData(0, 0, source.width, source.height);
+
+// RGBA pixels to an NCHW float tensor in BGR order, as the Paddle models expect.
+function tensor(source: Pixels, mean: number[], std: number[], width = source.width) {
+  const { data } = source;
   const size = width * source.height;
   const out = new Float32Array(3 * size);
   for (let y = 0; y < source.height; y++) for (let x = 0; x < source.width; x++) {
@@ -41,45 +47,6 @@ function tensor(source: OffscreenCanvas, mean: number[], std: number[], width = 
     for (let k = 0; k < 3; k++) out[k * size + q] = (data[p + 2 - k] / 255 - mean[k]) / std[k];
   }
   return new ort.Tensor('float32', out, [1, 3, source.height, width]);
-}
-
-// Text regions: connected blobs of the probability map, each as a rotated rectangle.
-function boxes(prob: Float32Array, width: number, height: number, scale: number) {
-  const seen = new Uint8Array(width * height);
-  const found: Box[] = [];
-  for (let start = 0; start < width * height; start++) {
-    if (seen[start] || prob[start] <= 0.3) continue;
-    const blob = [start];
-    seen[start] = 1;
-    for (let j = 0; j < blob.length; j++) {
-      const p = blob[j], x = p % width;
-      for (const n of [p - width, p + width, x ? p - 1 : -1, x < width - 1 ? p + 1 : -1]) {
-        if (n >= 0 && n < width * height && !seen[n] && prob[n] > 0.3) { seen[n] = 1; blob.push(n); }
-      }
-    }
-    if (blob.length < 12) continue;
-    let mx = 0, my = 0, score = 0;
-    for (const p of blob) { mx += p % width; my += p / width | 0; score += prob[p]; }
-    if (score / blob.length < 0.6) continue;
-    mx /= blob.length;
-    my /= blob.length;
-    let a = 0, b = 0, c = 0;
-    for (const p of blob) { const x = p % width - mx, y = (p / width | 0) - my; a += x * x; b += x * y; c += y * y; }
-    let angle = 0.5 * Math.atan2(2 * b, a - c);
-    if (Math.abs(angle) > 1.2) angle = 0;
-    const cos = Math.cos(angle), sin = Math.sin(angle);
-    let u0 = 1e9, u1 = -1e9, v0 = 1e9, v1 = -1e9;
-    for (const p of blob) {
-      const x = p % width - mx, y = (p / width | 0) - my, u = x * cos + y * sin, v = y * cos - x * sin;
-      u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v);
-    }
-    const w = u1 - u0 + 1, h = v1 - v0 + 1, grow = w * h * 1.5 / (2 * (w + h)), cu = (u0 + u1) / 2, cv = (v0 + v1) / 2;
-    found.push({
-      cx: (mx + cu * cos - cv * sin) / scale, cy: (my + cu * sin + cv * cos) / scale,
-      w: (w + 2 * grow) / scale, h: (h + 2 * grow) / scale, angle,
-    });
-  }
-  return found.sort((a, b) => b.w * b.h - a.w * a.h).slice(0, 60);
 }
 
 async function read({ blob, modelsUrl, known }: { blob: Blob; modelsUrl: string; known: Known }): Promise<Reading> {
@@ -103,20 +70,14 @@ async function read({ blob, modelsUrl, known }: { blob: Blob; modelsUrl: string;
   const s = Math.min(2.5, DET_SIDE / Math.max(image.width, image.height));
   const scaled = canvas(Math.ceil(image.width * s / 32) * 32, Math.ceil(image.height * s / 32) * 32);
   context(scaled).drawImage(image, 0, 0, image.width * s, image.height * s);
-  const map = (await det.run({ [det.inputNames[0]]: tensor(scaled, [0.485, 0.456, 0.406], [0.229, 0.224, 0.225]) }))[det.outputNames[0]];
+  const map = (await det.run({ [det.inputNames[0]]: tensor(pixels(scaled), [0.485, 0.456, 0.406], [0.229, 0.224, 0.225]) }))[det.outputNames[0]];
 
-  const lines: Line[] = [];
-  for (const box of boxes(map.data as Float32Array, scaled.width, scaled.height, s)) {
-    const z = 48 / box.h, width = Math.min(1600, Math.ceil(box.w * z)), crop = canvas(width, 48), x = context(crop);
-    x.translate(width / 2, 24);
-    x.scale(z, z);
-    x.rotate(-box.angle);
-    x.translate(-box.cx, -box.cy);
-    x.drawImage(image, 0, 0);
-    const input = tensor(crop, [0.5, 0.5, 0.5], [0.5, 0.5, 0.5], Math.max(320, width));
-    const out = (await rec.run({ [rec.inputNames[0]]: input }))[rec.outputNames[0]];
-    const [, steps, classes] = out.dims;
-    const data = out.data as Float32Array;
+  const sizes = [pixels(image)];
+  while (sizes.length < 4) sizes.push(halve(sizes[sizes.length - 1]));
+
+  async function recognise(crop: Pixels) {
+    const out = (await rec.run({ [rec.inputNames[0]]: tensor(crop, [0.5, 0.5, 0.5], [0.5, 0.5, 0.5], Math.max(320, crop.width)) }))[rec.outputNames[0]];
+    const [, steps, classes] = out.dims, data = out.data as Float32Array;
     let text = '', sum = 0, count = 0, last = 0;
     for (let t = 0; t < steps; t++) {
       let best = 0;
@@ -124,8 +85,21 @@ async function read({ blob, modelsUrl, known }: { blob: Blob; modelsUrl: string;
       if (best && best !== last) { text += chars[best]; sum += data[t * classes + best]; count++; }
       last = best;
     }
-    if (text.trim()) lines.push({ text: text.trim(), score: sum / count, x: box.cx, y: box.cy, width: box.w, height: box.h });
+    return { text: text.trim(), score: count ? sum / count : 0 };
   }
+
+  const found: { band: Band; text: string; score: number }[] = [];
+  for (const band of bands(map.data as Float32Array, scaled.width, scaled.height, s)) found.push({ band, ...await recognise(strip(sizes, band)) });
+  // The surest reading of the same line stays. The biggest lines go first, and there is an end to it.
+  for (const line of found.filter(({ band, text, score }) => text && score > 0.3 && score < UNSURE && band.h > 10 && band.w < SHORT * band.h).slice(0, AGAIN)) {
+    const { band } = line, whole = line.text.length;
+    for (const [tall, wide, stretch] of [[1.2, 0.3, 1], [1, 0.5, 1.3], [0.88, 0.3, 1.15]]) {
+      const again = await recognise(strip(sizes, { ...band, h: band.h * tall, w: band.w + wide * band.h }, { stretch }));
+      if (again.score > line.score && again.text.length >= whole * 0.8) Object.assign(line, again);
+      if (line.score >= UNSURE) break;
+    }
+  }
+  const lines: Line[] = found.filter(({ text }) => text).map(({ band, text, score }) => ({ text, score, x: band.cx, y: band.cy, width: band.w, height: band.h, angle: band.angle }));
   lines.sort((a, b) => a.y - b.y || a.x - b.x);
   await det.release();
   await rec.release();

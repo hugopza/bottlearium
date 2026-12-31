@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import { extractFields, extractLabel } from '../src/reader/fields.ts';
 import { chooseText } from '../src/reader/text.ts';
 import { findOwned } from '../src/reader/match.ts';
-import { mergeFields } from '../src/reader/merge.ts';
+import { mergeFields,mergeReadings } from '../src/reader/merge.ts';
+import { bands,strip } from '../src/reader/bands.ts';
+import { suggestCategory } from '../src/appearance/category.ts';
 import { nextScan, visiblePart } from '../src/photos.ts';
 
 const line=(text,height,y,extra) => ({ text,score: .99,x: 200,y,width: text.length*height*.5,height,...extra });
@@ -106,4 +108,53 @@ test('the photo is what the screen shows',() => {
   // A wide frame loses its sides on an upright screen.
   assert.deepEqual(visiblePart({ width: 1920, height: 1200 }, box, box), { x: 560, y: 0, width: 800, height: 1200 });
   assert.deepEqual(visiblePart({ width: 1920, height: 1200 }, box, { left: 0, top: 160, right: 400, bottom: 460 }), { x: 560, y: 200, width: 800, height: 600 });
+});
+
+test('volume: the table of energy never is it, and the ℮ may look like a letter',() => {
+  assert.equal(values([line('100ml: E = 357 kJ/86 kcal',20,700)]).volume,undefined);
+  assert.equal(values([line('100 ml',20,700),line('E = 357 kJ/86 kcal',20,730)]).volume,undefined);
+  assert.equal(values([line('750ml℮',40,500),line('100ml: E = 357 kJ/86 kcal',20,700)]).volume,750);
+  assert.equal(values([line('75cle',40,500)]).volume,750);
+  assert.equal(values([line('37.54% vol',40,500)]).abv,undefined);
+});
+test('one wrong letter in a generic word is put right; a name is left alone',() => {
+  assert.equal(values([line('Sclecció',30,100),line('Vinyes Velles',30,140)]).name,'Selecció Vinyes Velles');
+  assert.equal(values([line('Celesta',60,100)]).name,'Celesta');
+  assert.equal(values([line('EL COTXO',60,100),line('Petita',12,500)]).name,'EL COTXO');
+});
+test('the maker is who bottles it, without its legal form; an importer is not',() => {
+  assert.equal(values([line('PRODUIT I EMBOTELLAT PER CELLER MAS FICTICI S.C.P.',20,700)]).producer,'Celler Mas Fictici');
+  assert.equal(values([line('Mis en bouteille par Domaine Inventé, 11000 Lloc',20,700)]).producer,'Domaine Inventé');
+  assert.equal(values([line('Imported and bottled by Nobody Brothers Ltd',20,700)]).producer,undefined);
+});
+test('the label behind corrects the spelling in front and tells the maker, never the name',() => {
+  const front=[line('Mas Ficticl',60,100),line('Torte Antiga Can Prova',30,300)],back=[line('Torre Antiga Can Prova',20,40),line('Embotellat per Celler Mas Fictíci S.L.',14,600),line('750 ml',20,500)];
+  const read=(lines) => ({ ...extractLabel(lines),lines }),{ fields }=mergeReadings(read(front),read(back));
+  assert.deepEqual([fields.name.value,fields.producer.value,fields.volume.value],['Torre Antiga Can Prova','Mas Fictíci',750]);
+  assert.equal(mergeReadings(read([line('Altra Cosa',60,100)]),read(back)).fields.name.value,'Altra Cosa');
+  // Cut short in front, whole behind.
+  const cut=mergeReadings(read([line('TORRE ANTIGA',40,100),line('Can Prova',24,400),line('Mas Fict',30,700)]),read(back)).fields;
+  assert.deepEqual([cut.name.value,cut.producer.value],['Torre Antiga Can Prova','Mas Fictíci']);
+  assert.deepEqual(mergeReadings(undefined,read(back)).fields.name,undefined);
+});
+test('sweet wine: said, or with enough signs; a dry one is not',() => {
+  const kind=(...texts) => { const lines=texts.map((text,i) => line(text,20,40*i)),{ fields }=extractLabel(lines); return (fields.category??suggestCategory({ fields,lines }))?.value; };
+  for(const text of ['Vi dolç natural','VINO DULCE','Vin doux naturel','Late Harvest','Moscatell dolç','Mistela','Pedro Ximénez','Sauternes']) assert.equal(kind('Mas Fictici',text),'sweet',text);
+  const story='un vi fresc i càlid alhora, dolç i lleuger, ple i suau';
+  assert.equal(kind(story,'500 ml','16,5% vol'),'sweet');
+  assert.notEqual(kind(story,'750 ml','13% vol'),'sweet');
+  assert.equal(kind('Moscat Sec','Denominació d’Origen','aromes de fruita, dolç record'),'white');
+  assert.notEqual(kind('Cava Brut','amb un final dolç'),'sweet');
+  assert.notEqual(kind('Licor dolç'),'sweet');
+});
+test('a line that goes round the bottle is laid flat',() => {
+  // A thin dark arc on white: straight, it stays at one height.
+  const width=640,height=200,data=new Uint8ClampedArray(width*height*4).fill(255),prob=new Float32Array(width*height),arc=(x) => 60+60*((x-320)/280)**2;
+  for(let x=40;x<600;x++) for(let y=0;y<height;y++) { const d=Math.abs(y-arc(x)); if(d<6) prob[y*width+x]=1; if(d<2) data.set([0,0,0],(y*width+x)*4); }
+  const [band,...others]=bands(prob,width,height,1),flat=strip([{ data,width,height }],band);
+  assert.equal(others.length,0);
+  assert.ok(band.h<40,`${band.h}`);
+  const darkest=(x) => { let best=0; for(let y=1;y<48;y++) if(flat.data[(y*flat.width+x)*4]<flat.data[(best*flat.width+x)*4]) best=y; return best; };
+  const at=[.1,.3,.5,.7,.9].map(f => darkest(Math.round(flat.width*f)));
+  assert.ok(Math.max(...at)-Math.min(...at)<=4,at.join());
 });

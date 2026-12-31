@@ -6,6 +6,19 @@ export function chooseText(target: 'name' | 'producer', text: string, name: stri
   return producer && plain(text) === plain(producer) ? { name: producer, producer: name } : { name: text };
 }
 
+// Edit distance between two whole words.
+export function whole(a: string, b: string) {
+  let previous = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const current = [i];
+    for (let j = 1; j <= b.length; j++) {
+      current[j] = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (a[i - 1] !== b[j - 1] ? 1 : 0));
+    }
+    previous = current;
+  }
+  return previous[b.length];
+}
+
 // Smallest edit distance of `word` against any stretch of `text`.
 export function distance(word: string, text: string) {
   let previous: number[] = Array(text.length + 1).fill(0);

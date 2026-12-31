@@ -2,13 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { isExampleBottle } from './examples.ts';
 import { suggestCategory } from './appearance/category.ts';
-import { holdLooks } from './looks.ts';
+import { holdLooks, lookIsReady } from './looks.ts';
 import type { Appearance, BottleView } from './model.ts';
 import { scanTitles } from './photos.ts';
 import type { ScanPhotos } from './photos.ts';
 import { findOwned, readLabel } from './reader/index.ts';
 import type { Quality, Reading } from './reader/index.ts';
-import { mergeFields } from './reader/merge.ts';
+import { mergeReadings } from './reader/merge.ts';
 import { chooseText, plain } from './reader/text.ts';
 
 const sides = ['front', 'back'] as const;
@@ -42,7 +42,13 @@ export function useLabelReading({ form, photos, active, bottles, look, draft, on
   const filled = useRef(draft.filled ??= new Map<string, string>());
   const readings = useRef(draft.readings ??= new Map<string, Reading | null>());
   const controller = useRef<AbortController>(undefined);
+  const seen = useRef(look);
+  seen.current = look;
 
+  const knownOf = (owned: BottleView[]) => ({
+    knownNames: [...new Set(owned.map(({ product }) => product.name))],
+    knownProducers: [...new Set(owned.flatMap(({ product }) => product.producer ?? []))],
+  });
   const readingOf = (side: typeof sides[number]) => readings.current.get(photos[side]?.id ?? '');
 
   function control(name: string) {
@@ -52,7 +58,7 @@ export function useLabelReading({ form, photos, active, bottles, look, draft, on
   // Leaves in the form what both labels say now, and never what the user typed.
   function fill(owned: BottleView[]) {
     const front = readingOf('front'), back = readingOf('back');
-    const written = mergeFields(front?.fields, back?.fields);
+    const known = knownOf(owned), { fields: written, texts } = mergeReadings(front, back, known);
     const category = written.category ?? suggestCategory({ fields: written, lines: [...front?.lines ?? [], ...back?.lines ?? []] }, look);
     const fields: Record<string, { value: unknown; review: boolean }> = category ? { ...written, category } : written;
     const marks = new Set<string>();
@@ -72,14 +78,15 @@ export function useLabelReading({ form, photos, active, bottles, look, draft, on
       if (details && input.value) details.open = true;
     }
     setReview(marks);
-    setTexts(front?.texts ?? []);
+    setTexts(texts);
     setSimilar(front ? findOwned(front, owned).map(({ bottle }) => bottle.id) : []);
     if (changed) onFill();
   }
 
   useEffect(() => {
     if (!active) return;
-    const abort = new AbortController(), release = holdLooks();
+    const abort = new AbortController();
+    let release = holdLooks();
     controller.current = abort;
     const owned = bottles.filter(({ bottle }) => !isExampleBottle(bottle.id));
     async function read() {
@@ -87,11 +94,17 @@ export function useLabelReading({ form, photos, active, bottles, look, draft, on
       for (const side of sides) {
         const photo = photos[side];
         if (!photo || readings.current.has(photo.id)) continue;
+        // The bottle is drawn before the long text behind is read.
+        if (side === 'back' && !seen.current && (photos.front ?? photos.whole)) {
+          release();
+          await lookIsReady(photos, abort.signal);
+          if (abort.signal.aborted) return;
+          release = holdLooks();
+        }
         setMessage(reading[side]);
         const result = await readLabel(photo.blob, {
           signal: abort.signal,
-          knownNames: [...new Set(owned.map(({ product }) => product.name))],
-          knownProducers: [...new Set(owned.flatMap(({ product }) => product.producer ?? []))],
+          ...knownOf(owned),
         }).catch(() => null);
         if (abort.signal.aborted) return;
         readings.current.set(photo.id, result);
@@ -104,7 +117,7 @@ export function useLabelReading({ form, photos, active, bottles, look, draft, on
         return problem ? [`${scanTitles[side].full}: ${problem}`] : [];
       }).join(' '));
     }
-    void read().finally(release);
+    void read().finally(() => release());
     return () => { abort.abort(); release(); };
   }, [active, photos.front?.id, photos.back?.id]);
 

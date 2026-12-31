@@ -69,6 +69,12 @@ function shared<T>(key: string, read: (signal: AbortSignal) => Promise<T>, behin
 }
 
 const keyOf = ({ front, whole }: ScanPhotos) => `${front?.id ?? ''}|${whole?.id ?? ''}`;
+/** Ends when the bottle of these photos is known, or cannot be. */
+export const lookIsReady = (photos: ScanPhotos, signal: AbortSignal) => new Promise<void>((done) => {
+  signal.addEventListener('abort', () => done(), { once: true });
+  lookOf(photos, signal).then(() => done(), () => done());
+});
+
 const lookOf = (photos: ScanPhotos, signal?: AbortSignal) =>
   shared(keyOf(photos), (stop) => readAppearance({ front: photos.front?.blob, whole: photos.whole?.blob }, stop), false, signal);
 
