@@ -33,6 +33,13 @@ export function redirectFailed() {
   return true;
 }
 
+/** Whether the code that Google gave is still in the address after trying it: it was not accepted. Also tidies the address. */
+export function codeRefused() {
+  if (!new URLSearchParams(location.search).has('code')) return false;
+  history.replaceState(history.state, '', location.pathname);
+  return true;
+}
+
 export type Bucket = 'photos' | 'labels';
 export const labelSides = ['label', 'backLabel'] as const;
 type LabelRow = Omit<LabelPicture, 'blob'>;

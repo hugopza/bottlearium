@@ -44,5 +44,7 @@
 .account .delete { color: var(--danger); }
 .account .switch { gap: 16px; margin: 14px 0 20px; }
 .account .switch input { flex: none; }
+.account button.back-link { border: 0; background: none; }
+.account [role="alert"] + .button { margin-top: 16px; }
 .blocked .person-copy { flex: 1; }
 .account-link { margin-top: 14px; }

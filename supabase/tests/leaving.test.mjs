@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import test, { after, before, beforeEach } from 'node:test';
 import { leavingNotes, removeLeft } from '../../app/src/social/leaving.ts';
 import { createSession } from '../../app/src/social/session.ts';
-import { bringTo, openBase } from '../../app/src/social/sync.ts';
+import { saveMemoryAndPublication } from '../../app/src/storage.ts';
+import { bringTo, keepAll, openBase } from '../../app/src/social/sync.ts';
 import { openDatabase } from './database.mjs';
-import { bottle, connect, image } from './network.mjs';
+import { bottle, connect, image, memory } from './network.mjs';
 
 let d, notes, kept;
 before(async () => { d = await openDatabase(); });
@@ -35,17 +36,38 @@ async function people(handle) {
   await add(null, `Of nobody, ${handle}`);
   return { ada, ben, nobody: await bottlesOf(null) };
 }
-/** Deletes the account through the session, like the screen does. */
-async function remove(person, state = {}) {
+/** Deletes the account through the session, like the screen does. `state`: what happens to the connection while deleting. */
+async function remove(person, state = {}, keep = false) {
+  if (keep) {
+    const [guest, base] = [await openBase(null), await openBase(person)];
+    try { await keepAll(guest, base, await sessionOf(person).session.bringAll(base)); } finally { guest.close(); base.close(); }
+  }
+  const { session } = sessionOf(person, state);
+  await session.start();
+  notes.note(person, 'asked', keep);
+  await session.deleteAccount(() => notes.note(person, 'deleted', keep));
+}
+function sessionOf(person, state = {}) {
   const server = connect(d, person, state);
   const session = createSession({
-    hasServer: true, mayBeSignedIn: () => true, redirectFailed: () => false, storedPerson: () => person,
+    hasServer: true, mayBeSignedIn: () => true, redirectFailed: () => false, codeRefused: () => false, storedPerson: () => person,
     openAccount: async () => ({ as: () => server, signedIn: async () => person, onSignedIn: () => () => {}, signOut: async () => {} }),
   });
-  await session.start();
-  notes.note(person, 'asked');
-  await session.deleteAccount(() => notes.note(person, 'deleted'));
+  return { session, server };
 }
+const use = async (person, work) => { const base = await openBase(person); try { return await work(base); } finally { base.close(); } };
+const sync = (person) => use(person, (base) => base.sync(connect(d, person).own));
+const remember = (person, entry) => use(person, async ({ store }) => { assert.ok(await saveMemoryAndPublication(store, entry, null)); return entry; });
+/** Everything nobody has, as [bottle, its edition, its photos] and [memory, its bottle, its photos]. */
+const guestHas = () => use(null, async ({ store }) => {
+  const { bottles, memories } = await store.snapshot(), own = ({ id }) => !id.startsWith('example-');
+  return {
+    bottles: bottles.filter(({ bottle: it }) => own(it)).map(({ product, edition, bottle: it }) => [product.name, edition.name, [it.photo, it.labels?.front, it.labels?.back].map((photo) => photo?.id)]).sort((a, b) => String(a).localeCompare(String(b))),
+    memories: memories.filter(own).map(({ title, bottleId, photos }) => [title, bottles.find(({ bottle: { id } }) => id === bottleId).product.name, photos.map(({ id }) => id)]).sort((a, b) => String(a).localeCompare(String(b))),
+  };
+});
+const clear = async () => { for (const name of await stored()) await new Promise((resolve) => { indexedDB.deleteDatabase(name).onsuccess = resolve; }); };
+const label = 'Còpia del compte';
 
 test('without a copy, the collection of that person goes with its photos and its queue, and no other', async () => {
   const { ada, ben, nobody } = await people('gone');
@@ -60,11 +82,7 @@ test('without a copy, the collection of that person goes with its photos and its
 
 test('with a copy, that of nobody has it with its photos, and that of the person goes too', async () => {
   const { ada, nobody } = await people('copied');
-  const [guest, base] = [await openBase(null), await openBase(ada)];
-  await bringTo(guest, base, []);
-  guest.close();
-  base.close();
-  await remove(ada);
+  await remove(ada, {}, true);
   await removeLeft(notes);
   assert.ok(!(await stored()).some((name) => name.includes(ada)));
   assert.deepEqual(await bottlesOf(null), [...nobody, ['Of copied', true]].sort());
@@ -75,7 +93,7 @@ test('nothing goes until the server has confirmed it', async () => {
   for (const cutAfter of [1, 2]) {
     await assert.rejects(remove(ada, { cutAfter }));
     await removeLeft(notes);
-    assert.deepEqual([notes.step(ada), await bottlesOf(ada)], ['asked', [['Of unsure', true]]]);
+    assert.deepEqual([notes.of(ada).step, await bottlesOf(ada)], ['asked', [['Of unsure', true]]]);
   }
   await remove(ada);
   await removeLeft(notes);
@@ -87,18 +105,156 @@ test('if another tab holds it, it goes the next time that the app opens', async 
   const tab = await new Promise((resolve) => { const opening = indexedDB.open(`bottlearium-${ada}`); opening.onsuccess = () => resolve(opening.result); });
   await remove(ada);
   await removeLeft(notes);
-  assert.equal(notes.step(ada), 'deleted');
+  assert.equal(notes.of(ada).step, 'deleted');
   tab.close();
   await removeLeft(notes);
-  assert.equal(notes.step(ada), undefined);
+  assert.equal(notes.of(ada), undefined);
   assert.ok(!(await stored()).some((name) => name.includes(ada)));
   assert.deepEqual(await bottlesOf(ben), [['Of Ben', true]]);
 });
 
 test('only ids of people are ever removed', async () => {
   const { ada } = await people('strange');
-  for (const strange of ['', 'sync', 'null', `${ada}-sync`]) notes.note(strange, 'deleted');
+  for (const strange of ['', 'sync', 'null', `${ada}-sync`]) notes.note(strange, 'deleted', false);
   const before = (await stored()).sort();
   await removeLeft(notes);
   assert.deepEqual((await stored()).sort(), before);
+});
+
+/** One bottle with a memory, both with photos, brought from the device to a new account. */
+async function brought(handle) {
+  await clear();
+  const ada = await d.person(handle), wine = bottle('Alfa', { photo: image(), labels: { front: image() } });
+  await use(null, ({ store }) => store.saveBottle(wine));
+  const diary = await remember(null, memory(wine.bottle.id, { title: 'Diary', photos: [image()] }));
+  await use(null, (guest) => use(ada, (base) => bringTo(base, guest, [])));
+  await sync(ada);
+  const photos = [wine.bottle.photo.id, wine.bottle.labels.front.id, undefined], picture = diary.photos[0].id;
+  return { ada, wine, diary, photos, picture };
+}
+const change = (person, work) => use(person, async ({ store }) => {
+  const { bottles, memories } = await store.snapshot();
+  await work(store, bottles.find(({ product }) => product.name === 'Alfa'), memories.find(({ title }) => title === 'Diary'));
+});
+
+test('what was brought and then deleted from the device returns with the copy', async () => {
+  const { ada, photos, picture } = await brought('emptied');
+  await change(null, (store, view) => store.deleteBottle(view));
+  assert.deepEqual(await guestHas(), { bottles: [], memories: [] });
+  await remove(ada, {}, true);
+  const all = { bottles: [['Alfa', undefined, photos]], memories: [['Diary', 'Alfa', [picture]]] };
+  assert.deepEqual(await guestHas(), all);
+  await removeLeft(notes);
+  assert.deepEqual(await guestHas(), all);
+});
+
+test('only the memory was deleted from the device: it returns to its bottle', async () => {
+  const { ada, photos, picture } = await brought('emptied2');
+  await change(null, (store, _, entry) => store.deleteMemory(entry.id));
+  await remove(ada, {}, true);
+  assert.deepEqual(await guestHas(), { bottles: [['Alfa', undefined, photos]], memories: [['Diary', 'Alfa', [picture]]] });
+});
+
+test('changed on both: both versions stay, with their photos; changed only in the account: the copy is brought up to date', async () => {
+  const both = await brought('both'), added = image();
+  const rename = (person, name, title, photo) => change(person, async (store, view, entry) => {
+    await store.saveBottle({ ...view, product: { ...view.product, name } });
+    await saveMemoryAndPublication(store, { ...entry, title, photos: photo ? [...entry.photos, photo] : entry.photos }, null);
+  });
+  await rename(both.ada, 'Of the account', 'Theirs', added);
+  await rename(null, 'Of the device', 'Mine');
+  await remove(both.ada, {}, true);
+  const kept = await guestHas();
+  assert.deepEqual(kept, {
+    bottles: [['Of the account', undefined, both.photos], ['Of the device', undefined, both.photos]],
+    memories: [['Mine', 'Of the device', [both.picture]], ['Theirs', 'Of the account', [both.picture, added.id]]],
+  });
+  await removeLeft(notes);
+  assert.deepEqual(await guestHas(), kept);
+
+  const one = await brought('onlythere'), more = image();
+  await rename(one.ada, 'Newer', 'Later', more);
+  await remove(one.ada, {}, true);
+  assert.deepEqual(await guestHas(), { bottles: [['Newer', undefined, one.photos]], memories: [['Later', 'Newer', [one.picture, more.id]]] });
+});
+
+test('the same bottle with another photo on the device, and with another in the account from a second phone: all of them stay', async () => {
+  await clear();
+  const ada = await d.person('manyphotos'), [mine, theirs, second] = [image(), image(), image()];
+  const wine = (photo) => bottle('Alfa', { photo });
+  await use(ada, ({ store }) => store.saveBottle(wine(theirs)));
+  const phone = await openBase(ada, 'second-phone');
+  await phone.store.saveBottle(wine(second));
+  await sync(ada);
+  for (let i = 0; i < 2; i += 1) await phone.sync(connect(d, ada).own);
+  phone.close();
+  await sync(ada);
+  await use(null, ({ store }) => store.saveBottle(wine(mine)));
+  await remember(ada, memory((await use(ada, ({ store }) => store.snapshot())).bottles[0].bottle.id, { title: 'Theirs' }));
+  // Cut before reaching the server, and again: nothing is copied twice.
+  await assert.rejects(remove(ada, { cutAfter: 1 }, true));
+  const all = await guestHas();
+  const photoOf = new Map(all.bottles.map(([, edition, [whole]]) => [edition, whole]));
+  assert.deepEqual([all.bottles.length, photoOf.get(undefined)], [3, mine.id]);
+  assert.deepEqual([photoOf.get(label), photoOf.get(`${label} 2`)].sort(), [theirs.id, second.id].sort());
+  assert.deepEqual(all.memories, [['Theirs', 'Alfa', []]]);
+  await remove(ada, {}, true);
+  await removeLeft(notes);
+  assert.deepEqual(await guestHas(), all);
+});
+
+test('an account with something that could not be brought here is not deleted', async () => {
+  const { ada } = await brought('incomplete');
+  const far = bottle('Far');
+  await use(ada, async (base) => {
+    // Another phone adds a bottle right after this one has synced.
+    const { own } = connect(d, ada);
+    await base.sync(own);
+    const phone = await openBase(ada, 'far-phone');
+    await phone.store.saveBottle(far);
+    await phone.sync(connect(d, ada).own);
+    phone.close();
+    await assert.rejects(base.photosElsewhere(own), /Not everything/);
+  });
+  for (const cutAfter of [0, 1]) {
+    await use(ada, (base) => assert.rejects(sessionOf(ada, { cutAfter }).session.bringAll(base), { problem: 'offline' }));
+  }
+  await remove(ada, {}, true);
+  assert.ok((await guestHas()).bottles.some(([name]) => name === 'Far'));
+});
+
+test('the answer to the deletion is lost: trying again works, and what was changed meanwhile is kept', async () => {
+  const { ada, photos, picture } = await brought('lostanswer');
+  const lose = { after: async (path) => { if (path.endsWith('delete_account')) throw new TypeError('fetch failed'); } };
+  await assert.rejects(remove(ada, lose, true), { problem: 'offline' });
+  assert.deepEqual([notes.of(ada), (await d.rows(ada, 'select id from profiles')).filter(({ id }) => id === ada)], [{ step: 'asked', keep: true }, []]);
+  // Another tab that was still open.
+  const late = image();
+  await change(ada, (store, view) => saveMemoryAndPublication(store, memory(view.bottle.id, { title: 'Late', photos: [late] }), null));
+  await removeLeft(notes);
+  assert.ok((await stored()).includes(`bottlearium-${ada}`));
+  // The same screen tries again: its state is still that of before.
+  const { session } = sessionOf(ada), server = connect(d, ada);
+  await use(ada, (base) => assert.rejects(session.bringAll(base), { problem: 'noProfile' }));
+  const again = createSession({
+    hasServer: true, mayBeSignedIn: () => true, redirectFailed: () => false, codeRefused: () => false, storedPerson: () => ada,
+    openAccount: async () => ({ as: () => ({ ...server, profile: async () => ({ id: ada }) }), signedIn: async () => ada, onSignedIn: () => () => {}, signOut: async () => {} }),
+  });
+  await again.start();
+  await again.deleteAccount(() => notes.note(ada, 'deleted', true));
+  assert.equal(again.getState().status, 'signedOut');
+  await removeLeft(notes);
+  assert.ok(!(await stored()).some((name) => name.includes(ada)));
+  assert.deepEqual(await guestHas(), { bottles: [['Alfa', undefined, photos]], memories: [['Diary', 'Alfa', [picture]], ['Late', 'Alfa', [late.id]]] });
+});
+
+test('while another tab holds the collection, what is deleted from the copy does not return', async () => {
+  const { ada } = await brought('heldcopy');
+  const tab = await new Promise((resolve) => { const opening = indexedDB.open(`bottlearium-${ada}`); opening.onsuccess = () => resolve(opening.result); });
+  await remove(ada, {}, true);
+  await removeLeft(notes);
+  await change(null, (store, view) => store.deleteBottle(view));
+  tab.close();
+  await removeLeft(notes);
+  assert.deepEqual([await guestHas(), notes.of(ada)], [{ bottles: [], memories: [] }, undefined]);
 });

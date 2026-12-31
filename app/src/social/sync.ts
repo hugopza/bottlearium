@@ -565,7 +565,27 @@ export async function openBase(person: string | null, name = person ? `bottleari
       }
       return result;
     }),
-    // For bringTo.
+    /**
+     * The photos that the account has of its bottles and this device does not, because another one gave it others. Right after a
+     * sync: it fails if anything else of the account is not here.
+     */
+    async photosElsewhere(server: Own) {
+      const remote = await server.read(), { bottles, memories } = await readState(), entries = await readEntries();
+      const here = new Set([...marksOf(await readState()).values()].flatMap(({ photos }) => photos ?? [])), missing = new Set(remote.missing);
+      const whole = remote.owner === person && [...remote.bottles, ...remote.memories].every(({ id, revision }) =>
+        (bottles.has(id) || memories.has(id)) && entries.get(id)?.revision === revision);
+      const items = new Set([...remote.bottles, ...remote.memories].map(({ id }) => id));
+      const rows = remote.photos.filter((row) => items.has(row.item_id) && !row.removed && !here.has(row.id) && !missing.has(row.id));
+      const found: { bottle: string; kind: typeof slots[number]; photo: Photo }[] = [];
+      for (const { item_id, id, kind } of rows) {
+        const blob = whole && kind !== 'memory' ? await server.download('photos', id) : undefined;
+        if (!blob || kind === 'memory') throw new Error('Not everything is on this device');
+        found.push({ bottle: item_id, kind, photo: { id, blob } });
+      }
+      if (!whole) throw new Error('Not everything is on this device');
+      return found;
+    },
+    // For bringTo and keepAll.
     name, notePhotos, read: readState,
     /** Every photo known to be, or to have been, an original of a bottle. */
     async originals() {
@@ -686,4 +706,116 @@ export const bringTo = (target: Base, source: Base, publish: string[]) => bringi
     await note(memory.id, copy, mark);
   }
   return left;
+});
+
+type Elsewhere = Awaited<ReturnType<Base['photosElsewhere']>>;
+const fieldsOf = (view: BottleView) => { const { id: _, added_on: __, appearance: ___, revision: ____, change: _____, ...fields } = bottleRow(view); return Object.entries(fields); };
+const known = <T extends object>(value: T) => Object.fromEntries(Object.entries(value).filter(([, part]) => part !== undefined)) as T;
+const textOf = (memory: Memory) => JSON.stringify([memory.title, memory.comment, memory.date, memory.place.region, memory.place.exact, memory.rating ?? null]);
+
+/**
+ * Before the account of `source` is deleted: everything in it ends up in `target`, privately. Unlike bringTo, it does not matter
+ * what was brought before, nor what was deleted in `target`. A copy that was not touched there since is brought up to date; when
+ * both changed, both stay, and no photo is ever replaced. Two identical bottles cannot be in one collection, so the second one says
+ * where it is from in its edition. It can be repeated. If anything could not be kept, it fails.
+ */
+export const keepAll = (target: Base, source: Base, elsewhere: Elsewhere = []) => bringing(async () => {
+  const from = await source.read();
+  let to = await target.read();
+  const copies = new Map((await source.copies(target.name)).map((copy) => [from.aliases.get(copy.id) ?? copy.id, copy]));
+  const copyOf = (id: string) => { const copy = copies.get(id)?.copy; return copy && (to.aliases.get(copy) ?? copy); };
+  const untouched = (id: string) => copies.get(id)?.mark !== undefined && markOf(to, copyOf(id)!) === copies.get(id)!.mark;
+  async function note(id: string, copy: string) {
+    const its = markOf(from, id), mark = its === markOf(to, copy) ? its : undefined;
+    await source.noteCopy({ base: target.name, id, copy, mark, done: true });
+    await target.noteCopy({ base: source.name, id: copy, copy: id, mark, done: true });
+  }
+
+  const originals = await target.originals();
+  await target.notePhotos([...await source.originals()].filter((id) => !originals.has(id)).map((id) => photoRow(id, id, 'whole', 0, true)));
+
+  /** Completes a bottle with what this one has. False if something would be lost. */
+  async function complete(there: BottleView, view: BottleView, newer = false) {
+    const has = photosOf(there.bottle), given = photosOf(view.bottle), old = new Map(fieldsOf(there));
+    if (slots.some((kind) => has[kind] && given[kind] && has[kind].id !== given[kind].id)) return false;
+    if (!newer && fieldsOf(view).some(([key, value]) => value !== null && old.get(key) !== null && old.get(key) !== value)) return false;
+    if (slots.every((kind) => !given[kind] || has[kind]) && fieldsOf(view).every(([key, value]) => value === null || value === old.get(key))) return true;
+    const bottle = withPhotos(there.bottle, { whole: has.whole ?? given.whole, front: has.front ?? given.front, back: has.back ?? given.back });
+    const look = [there.bottle, view.bottle].find((other) => other.appearance && samePictures(other, bottle));
+    const geometry = view.geometry ?? there.geometry;
+    try {
+      await target.store.saveBottle({
+        product: { ...there.product, ...known(view.product), id: there.product.id },
+        edition: { ...there.edition, ...known(view.edition), id: there.edition.id, productId: there.product.id },
+        variant: { ...there.variant, ...known(view.variant), id: there.variant.id, editionId: there.edition.id, geometryId: geometry?.id },
+        bottle: { ...bottle, appearance: look?.appearance }, geometry,
+      });
+    } catch (error) {
+      if (error instanceof DuplicateBottleError) return false;
+      throw error;
+    }
+    to = await target.read();
+    return true;
+  }
+  const done: { id: string; view: BottleView }[] = [];
+  /** Where the bottle is in the target, once it has all of it. */
+  async function place(view: BottleView) {
+    const copy = to.bottles.get(copyOf(view.bottle.id) ?? '');
+    if (copy && await complete(copy, view, untouched(view.bottle.id))) { done.push({ id: copy.bottle.id, view }); return copy.bottle.id; }
+    for (let count = 0; ; count += 1) {
+      const origin = count > 1 ? `Còpia del compte ${count}` : 'Còpia del compte', { name } = view.edition;
+      const next = count ? { ...view, edition: { ...view.edition, name: name ? `${name.slice(0, 76 - origin.length)} · ${origin}` : origin } } : view;
+      const twin = [...to.bottles.values()].find((other) => isId(other.bottle.id) && bottleMatch(next, other) === 'exact');
+      if (twin) { if (!await complete(twin, next)) continue; done.push({ id: twin.bottle.id, view: next }); return twin.bottle.id; }
+      const id = crypto.randomUUID(), productId = `${id}-product`, editionId = `${id}-edition`, variantId = `${id}-variant`;
+      await target.store.saveBottle({
+        ...next, product: { ...next.product, id: productId }, edition: { ...next.edition, id: editionId, productId },
+        variant: { ...next.variant, id: variantId, editionId }, bottle: { ...next.bottle, id, variantId, favorite: undefined, canonicalId: undefined },
+      });
+      to = await target.read();
+      done.push({ id, view: next });
+      return id;
+    }
+  }
+
+  const placed = new Map<string, string>();
+  for (const [id, view] of from.bottles) {
+    const copy = await place(view);
+    placed.set(id, copy);
+    await note(id, copy);
+    // The other photos of the same bottle, as many to each as it can have.
+    const others = elsewhere.filter(({ bottle }) => bottle === id), of = (kind: typeof slots[number]) => others.filter((other) => other.kind === kind).map(({ photo }) => photo);
+    const [whole, front, back] = slots.map(of);
+    for (let i = 0; i < Math.max(whole.length, front.length, back.length); i += 1) {
+      await place({ ...view, bottle: { ...withPhotos(view.bottle, { whole: whole[i], front: front[i], back: back[i] }), id: `${id}-other`, appearance: undefined } });
+    }
+  }
+  const favorites = from.favorites.map((id) => placed.get(id)!).filter((id) => !to.favorites.includes(id));
+  if (favorites.length) await target.store.setFavorites([...to.favorites, ...new Set(favorites)]);
+
+  const placedMemories = new Map<string, string>();
+  for (const [id, memory] of from.memories) {
+    const bottleId = placed.get(memory.bottleId)!, copy = to.memories.get(copyOf(id) ?? '');
+    const has = (other?: Memory) => other !== undefined && textOf(other) === textOf(memory) && memory.photos.every((photo) => other.photos.some((its) => its.id === photo.id));
+    const same = has(copy) ? copy : [...to.memories.values()].find((other) => other.bottleId === bottleId && has(other));
+    const old = !same && copy && (untouched(id) || textOf(copy) === textOf(memory)) ? copy : undefined, its = same?.id ?? old?.id ?? crypto.randomUUID();
+    if (!same) {
+      const photos = [...memory.photos, ...(old?.photos ?? []).filter((photo) => !memory.photos.some((other) => other.id === photo.id))];
+      await saveMemoryAndPublication(target.store, { ...memory, id: its, bottleId, photos }, old ? to.sharing.get(its) ?? null : null);
+      to = await target.read();
+    }
+    placedMemories.set(id, its);
+    await note(id, its);
+  }
+
+  // Nothing is deleted on trust.
+  to = await target.read();
+  const kept = done.every(({ id, view }) => {
+    const its = to.bottles.get(id), photos = photosOf(its?.bottle), given = photosOf(view.bottle), fields = its && new Map(fieldsOf(its));
+    return fields && fieldsOf(view).every(([key, value]) => value === null || fields.get(key) === value) && slots.every((kind) => !given[kind] || photos[kind]?.id === given[kind].id);
+  }) && [...from.memories].every(([id, memory]) => {
+    const its = to.memories.get(placedMemories.get(id)!);
+    return its && textOf(its) === textOf(memory) && memory.photos.every((photo) => its.photos.some((other) => other.id === photo.id));
+  });
+  if (!kept) throw new Error('Not everything could be kept');
 });

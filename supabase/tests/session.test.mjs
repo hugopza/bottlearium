@@ -4,7 +4,7 @@ import { HandleTakenError } from '../../app/src/social/errors.ts';
 import { createSession } from '../../app/src/social/session.ts';
 import { ServerError } from '../../app/src/social/supabase.ts';
 
-function setUp({ signedIn = false, person, hasServer = true, returning = signedIn, failed = false, ...fakes } = {}) {
+function setUp({ signedIn = false, person, hasServer = true, returning = signedIn, failed = false, code = false, ...fakes } = {}) {
   const calls = [];
   let listener;
   const account = {
@@ -19,7 +19,7 @@ function setUp({ signedIn = false, person, hasServer = true, returning = signedI
   };
   account.as = (id) => { calls.push(['as', id]); return account; };
   const session = createSession({
-    hasServer, mayBeSignedIn: () => returning, redirectFailed: () => failed,
+    hasServer, mayBeSignedIn: () => returning, redirectFailed: () => failed, codeRefused: () => { const refused = code; code = false; return refused; },
     openAccount: async () => { calls.push(['open']); return account; },
     storedPerson: () => signedIn ? person?.id ?? 'new' : null,
   });
@@ -71,6 +71,28 @@ test('every failure has a type', async () => {
   const { session } = setUp({ returning: true, failed: true });
   await session.start();
   assert.deepEqual(session.getState(), { status: 'signedOut', problem: 'googleFailed' });
+});
+
+test('a code of Google that is not accepted says so and leaves the address clean; a good one, or without a connection, does not', async () => {
+  const refused = setUp({ returning: true, code: true });
+  await refused.session.start();
+  assert.deepEqual(refused.session.getState(), { status: 'signedOut', problem: 'googleFailed' });
+  await refused.session.start();
+  assert.deepEqual(refused.session.getState(), { status: 'signedOut' });
+  const known = setUp({ signedIn: true, person: ada, code: true });
+  await known.session.start();
+  assert.equal(known.session.getState().status, 'signedIn');
+  const offline = setUp({ signedIn: true, person: ada, code: true, profile: async () => { throw new TypeError('Failed to fetch'); } });
+  await offline.session.start();
+  assert.equal(offline.session.getState().status, 'offline');
+});
+
+test('an account that was already deleted counts as deleted', async () => {
+  const { session } = setUp({ signedIn: true, person: ada, deleteAccount: failing('no_profile', 'P0001', 400) });
+  await session.start();
+  let confirmed = false;
+  await session.deleteAccount(() => { confirmed = true; });
+  assert.deepEqual([confirmed, session.getState().status], [true, 'signedOut']);
 });
 
 test('being offline is not being signed out', async () => {

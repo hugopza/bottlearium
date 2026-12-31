@@ -8,14 +8,14 @@ import type { PersonRef, SocialApi } from './api.ts';
 import type { AccountPart } from './context.ts';
 import { failure, useSession } from './context.ts';
 import { HandleTakenError } from './errors.ts';
-import { leavingNotes, removeLeft } from './leaving.ts';
+import { leavingKey, leavingNotes, removeLeft } from './leaving.ts';
 import { goBack } from './nav.ts';
 import { Avatar, Empty, PageHead, Status } from './parts.tsx';
 import { refreshQueries, useQuery } from './query.ts';
 import { browserSession, SessionError } from './session.ts';
 import type { Problem } from './session.ts';
 import { cleanHandle, isId, storedPerson } from './supabase.ts';
-import { bringTo, openBase, sharedIn } from './sync.ts';
+import { bringTo, keepAll, openBase, sharedIn } from './sync.ts';
 import type { Base } from './sync.ts';
 import { plural } from './words.ts';
 import './account.css';
@@ -56,7 +56,7 @@ const waitingFor = (target?: Base) => withGuest(async (guest): Promise<Waiting |
 
 /** Syncs on opening, after each change and on coming back to the app or to the connection. */
 function keepSynced(base: Base) {
-  let running: Promise<boolean> | undefined, again = false, missed = false;
+  let running: Promise<boolean> | undefined, again = false, missed = false, held = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let refresh: (() => Promise<void>) | undefined;
   async function show() { if (refresh) await refresh(); else missed = true; }
@@ -73,7 +73,8 @@ function keepSynced(base: Base) {
     } catch { return false; } // What is left stays noted for the next time.
   }
   /** Whether it could be done. */
-  function now() {
+  function now(): Promise<boolean> {
+    if (held) return running ?? Promise.resolve(false);
     if (running) again = true;
     else running = run().finally(() => { running = undefined; });
     return running;
@@ -92,6 +93,9 @@ function keepSynced(base: Base) {
   document.addEventListener('visibilitychange', wake);
   return {
     now, show,
+    /** Nothing more is sent, and what was being sent has ended. */
+    async hold() { held = true; again = false; await running; },
+    resume() { held = false; },
     watch(listener: () => Promise<void>) {
       refresh = listener;
       if (missed) { missed = false; void listener().catch(() => {}); }
@@ -146,13 +150,18 @@ export default function AccountGate({ children }: { children: (account: AccountP
   const [opened, setOpened] = useState<{ base: Base; sync?: Sync; waiting?: Waiting }>();
   const [failed, setFailed] = useState(false);
   const last = useRef(who);
+  /** Its deletion was sent and it is not known whether it was done: until then nothing can be changed, in any tab. */
+  const [asked, setAsked] = useState(false);
+  const deleting = useRef(false);
 
   useEffect(() => { void finishLeaving().catch(() => {}).then(() => session.start()); }, []);
   useEffect(() => {
     // The account was deleted, but the answer was lost.
     const person = storedPerson();
-    if (state.status !== 'newProfile' || !person || leaving.step(person) !== 'asked') return;
-    leaving.note(person, 'deleted');
+    if (state.status !== 'newProfile' || !person || deleting.current) return;
+    const note = leaving.of(person);
+    if (note?.step !== 'asked') return;
+    leaving.note(person, 'deleted', note.keep);
     void finishLeaving().catch(() => {});
   }, [state.status]);
   useEffect(() => {
@@ -164,7 +173,6 @@ export default function AccountGate({ children }: { children: (account: AccountP
     }
     last.current = who;
     if (!who) return;
-    if (state.status === 'signedIn') leaving.drop(who);
     let active = true, base: Base | undefined, sync: Sync | undefined;
     async function open() {
       base = await openBase(who === 'guest' ? null : who);
@@ -176,12 +184,23 @@ export default function AccountGate({ children }: { children: (account: AccountP
     open().catch(() => { if (active) setFailed(true); });
     return () => { active = false; sync?.stop(); base?.close(); };
   }, [who]);
+  useEffect(() => {
+    if (!who || who === 'guest') return;
+    // Read just now from the server: the account is still there.
+    if (state.status === 'signedIn' && !deleting.current && leaving.of(who)?.step === 'asked') leaving.drop(who);
+    const read = () => setAsked(deleting.current || leaving.of(who) !== undefined);
+    const onStorage = ({ key }: StorageEvent) => { if (key === leavingKey || key === null) read(); };
+    read();
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [who, state.status]);
   // On opening, and when the connection is back.
   useEffect(() => {
-    if (!opened?.sync || state.status !== 'signedIn') return;
+    if (!opened?.sync || state.status !== 'signedIn' || asked) return;
+    opened.sync.resume();
     void opened.sync.now();
     refreshQueries();
-  }, [opened?.sync, state.status]);
+  }, [opened?.sync, state.status, asked]);
 
   const account = useMemo<AccountPart | undefined>(() => {
     if (!opened) return undefined;
@@ -193,7 +212,11 @@ export default function AccountGate({ children }: { children: (account: AccountP
         if (id === 'compte') return <AccountPage base={base} sync={sync} />;
         if (id === 'bloquejades') return <Blocked />;
         if (id === 'porta') return <BringPage base={base} sync={sync} />;
-        if (id === 'elimina') return <DeletePage base={base} sync={sync} />;
+        if (id === 'elimina') return <DeletePage base={base} sync={sync} onAsk={(keep) => {
+          deleting.current = true;
+          leaving.note(base.person!, 'asked', keep);
+          setAsked(true);
+        }} />;
       },
     };
   }, [opened]);
@@ -201,6 +224,7 @@ export default function AccountGate({ children }: { children: (account: AccountP
   if (failed) return <p className="main" role="alert">No s’ha pogut obrir el magatzem local. Recarrega la pàgina per tornar-ho a provar.</p>;
   if (who) {
     if (!opened || !account) return <Loading />;
+    if (asked && opened.sync) return <Deleting base={opened.base} sync={opened.sync} own={deleting} onBack={() => setAsked(false)} />;
     if (opened.waiting) return <main className="main"><section className="narrow"><Bring base={opened.base} waiting={opened.waiting} onDone={() => {
       localStorage.setItem(laterKey(opened.base), '1');
       setOpened({ base: opened.base, sync: opened.sync });
@@ -425,7 +449,55 @@ function Blocked() {
   </section>;
 }
 
-function DeletePage({ base, sync }: { base: Base; sync: Sync }) {
+/** Sends the deletion. The rest of the app is closed until the server answers, so that nothing is written that would be lost. */
+function Deleting({ base, sync, own, onBack }: { base: Base; sync: Sync; own: { current: boolean }; onBack: () => void }) {
+  const person = base.person!;
+  // Another tab is sending it, or the app was opened again without a connection: then it is only sent if the person says so.
+  const [busy, setBusy] = useState(own.current || session.getState().status === 'signedIn');
+  const [problem, setProblem] = useState<Problem | undefined>(busy ? undefined : 'offline');
+  async function send() {
+    own.current = true;
+    setBusy(true);
+    setProblem(undefined);
+    const keep = leaving.of(person)?.keep ?? true;
+    try {
+      leaving.note(person, 'asked', keep);
+      await sync.hold();
+      if (session.getState().status === 'offline') await session.start();
+      const { status } = session.getState();
+      if (status === 'offline') throw new SessionError('offline');
+      if (status === 'newProfile') {
+        leaving.note(person, 'deleted', keep);
+        await session.signOut();
+        return;
+      }
+      await session.deleteAccount(() => {
+        leaving.note(person, 'deleted', keep);
+        localStorage.removeItem(laterKey(base));
+      });
+    } catch (failed) { setProblem(problemOf(failed)); setBusy(false); }
+  }
+  useEffect(() => { if (own.current) void send(); }, []);
+  /** Only with an answer from the server that the account is still there. */
+  async function back() {
+    setBusy(true);
+    await session.start();
+    if (session.getState().status === 'signedIn') {
+      own.current = false;
+      leaving.drop(person);
+      onBack();
+    } else { setProblem('offline'); setBusy(false); }
+  }
+  return <main className="main"><section className="narrow account">
+    <div className="page-head"><button type="button" className="back-link" aria-label="Torna" disabled={busy} onClick={() => void back()}><Icon name="back" /></button>
+      <div><h1>Elimina el compte</h1></div></div>
+    {busy ? <p role="status">Eliminant…</p> : <>
+      <p role="alert">{problem === 'offline' ? offlineText : 'No s’ha pogut eliminar el compte. Torna-ho a provar.'}</p>
+      <button type="button" className="button danger wide" onClick={() => void send()}>Torna-ho a provar</button></>}
+  </section></main>;
+}
+
+function DeletePage({ base, sync, onAsk }: { base: Base; sync: Sync; onAsk: (keep: boolean) => void }) {
   const [keep, setKeep] = useState(true);
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -435,15 +507,11 @@ function DeletePage({ base, sync }: { base: Base; sync: Sync }) {
     setError('');
     try {
       if (keep) {
-        // First, what only the account has.
-        if (!await sync.now()) throw new SessionError('offline');
-        await withGuest((guest) => bringTo(guest, base, []));
+        // First, what only the account has. If it is already gone, what there is here.
+        const elsewhere = await session.bringAll(base).catch((failed) => { if (problemOf(failed) === 'noProfile') return []; throw failed; });
+        await withGuest((guest) => keepAll(guest, base, elsewhere));
       }
-      leaving.note(base.person!, 'asked');
-      await session.deleteAccount(() => {
-        leaving.note(base.person!, 'deleted');
-        localStorage.removeItem(laterKey(base));
-      });
+      onAsk(keep);
     } catch (failed) {
       setError(problemOf(failed) === 'offline' ? offlineText : 'No s’ha pogut eliminar el compte. Torna-ho a provar.');
       setBusy(false);

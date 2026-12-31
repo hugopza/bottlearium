@@ -1,6 +1,6 @@
 import type { Person, SocialApi } from './api.ts';
 import { HandleTakenError } from './errors.ts';
-import { cleanHandle, hasServer, mayBeSignedIn, openAccount, redirectFailed, ServerError, storedPerson } from './supabase.ts';
+import { cleanHandle, codeRefused, hasServer, mayBeSignedIn, openAccount, redirectFailed, ServerError, storedPerson } from './supabase.ts';
 import type { Account, Server } from './supabase.ts';
 import type { Base } from './sync.ts';
 
@@ -35,6 +35,8 @@ export type Problem =
   | 'handleTaken'
   /** Another person is signed in by now, and nothing was done. The state is already theirs. */
   | 'otherPerson'
+  /** The account was deleted, perhaps from another device, or by a request whose answer was lost. */
+  | 'noProfile'
   | 'unknown';
 
 export class SessionError extends Error {
@@ -54,6 +56,7 @@ function toProblem(error: unknown): SessionError {
   if (error instanceof SessionError) return error;
   if (error instanceof HandleTakenError) return new SessionError('handleTaken', error);
   if (error instanceof ServerError) {
+    if (error.message === 'no_profile') return new SessionError('noProfile', error);
     const known = problems[error.code ?? ''];
     if (known) return new SessionError(known, error);
     if (error.status === 429) return new SessionError('tooManyAttempts', error);
@@ -70,6 +73,7 @@ export type Device = {
   hasServer: boolean;
   mayBeSignedIn: () => boolean;
   redirectFailed: () => boolean;
+  codeRefused: () => boolean;
   openAccount: () => Promise<Account>;
   storedPerson: () => string | null;
 };
@@ -141,7 +145,9 @@ export function createSession(device: Device) {
       else {
         const failed = device.redirectFailed();
         await read();
-        if (failed && state.status === 'signedOut') set({ status: 'signedOut', problem: 'googleFailed' });
+        // Offline it may still be good.
+        const refused = state.status !== 'offline' && device.codeRefused();
+        if ((failed || refused) && state.status === 'signedOut') set({ status: 'signedOut', problem: 'googleFailed' });
       }
     },
 
@@ -189,6 +195,15 @@ export function createSession(device: Device) {
     /** Brings a collection and its account together (see sync.ts). On opening, after each change, and on recovering the connection. */
     sync: (base: Base, onProgress?: (done: number, total: number) => void) => attempt((account) => base.sync(account.as(base.person ?? '').own, onProgress)),
 
+    /** Before deleting the account with a copy: brings all of it here. Returns the photos that have no place in the collection. */
+    async bringAll(base: Base) {
+      return attempt(async (account) => {
+        const { own } = account.as(base.person ?? '');
+        await base.sync(own);
+        return base.photosElsewhere(own);
+      });
+    },
+
     /** Leaves everything on this device as it is. */
     async signOut() {
       await attempt((account) => account.signOut());
@@ -198,10 +213,13 @@ export function createSession(device: Device) {
     /**
      * Deletes everything on the server, for good. If it fails halfway, repeat it. `confirmed` is called as soon as it is done: from
      * then on nobody can enter the collection of that person on this device, so note it to be removed (leaving.ts). Offer before to
-     * keep a copy, with bringTo in sync.ts.
+     * keep a copy, with bringAll and keepAll (sync.ts).
      */
     async deleteAccount(confirmed?: () => void) {
-      await mine((server) => server.deleteAccount());
+      try { await mine((server) => server.deleteAccount()); } catch (error) {
+        // An earlier attempt did it, although its answer was lost.
+        if (!(error instanceof SessionError && error.problem === 'noProfile')) throw error;
+      }
       confirmed?.();
       await attempt((account) => account.signOut());
       latest += 1;
@@ -214,5 +232,5 @@ export type AccountSession = ReturnType<typeof createSession>;
 
 /** The session of this browser. */
 export function browserSession() {
-  return createSession({ hasServer, mayBeSignedIn, redirectFailed, openAccount, storedPerson });
+  return createSession({ hasServer, mayBeSignedIn, redirectFailed, codeRefused, openAccount, storedPerson });
 }
