@@ -8,6 +8,8 @@ import { cutsDrawing, evenLight, findLabel, isPrinted, isWritten, straighten, to
 import type { Curve, LabelBox, Strip } from './label.ts';
 import { coverOutside, coversSides, cutOutlines, findShape, onLabel, withoutGlass } from './shape.ts';
 import type { Outlines } from './shape.ts';
+import { findSecond, heightByShoulder, joined } from './second.ts';
+import type { Piece } from './second.ts';
 import { findSilhouette, outline, toBottle, toPhoto } from './silhouette.ts';
 import type { Mask, Silhouette } from './silhouette.ts';
 
@@ -45,15 +47,19 @@ function inGuide(photo: Pixels, { frame }: Silhouette, { top, bottom, left, righ
   return { middle: (from + to) / 2, fills: to - from > 0.5 || (right.u - left.u) * frame.radius / photo.width > 0.5 };
 }
 
-/** The label in its own photo, taken with it inside the guide of the camera. */
-function closeLabel(photo: Pixels, silhouette?: Silhouette, accepts: (found: Found) => boolean = () => true): Found | undefined {
-  if (!silhouette) return;
-  // The bottle goes on past both ends of the photo, whatever the mask says.
+/** The bottle goes on past both ends of the photo, whatever the mask says. */
+function past(photo: Pixels, silhouette: Silhouette): Silhouette | undefined {
   const { frame } = silhouette, end = (y: number) => toBottle(frame, frame.x + (y - frame.y) * frame.dx / frame.dy, y);
   const top = Math.min(frame.top, end(0)), base = Math.max(frame.base, end(photo.height - 1));
   // No bottle is this slender: its sides were not seen, and it would take minutes to look all along it.
-  if (!(base - top < TALLEST)) return;
-  const longer = { ...silhouette, frame: { ...frame, top, base }, body: [Math.min(silhouette.body[0], frame.top + 0.15), base] as [number, number] };
+  if (base - top < TALLEST) return { ...silhouette, frame: { ...frame, top, base }, body: [Math.min(silhouette.body[0], frame.top + 0.15), base] };
+}
+
+/** The label in its own photo, taken with it inside the guide of the camera. */
+function closeLabel(photo: Pixels, silhouette?: Silhouette, accepts: (found: Found) => boolean = () => true): Found | undefined {
+  const longer = silhouette && past(photo, silhouette);
+  if (!longer) return;
+  const { frame } = silhouette, { top, base } = longer.frame;
   const strip = straighten(photo, longer);
   // With the shoulder in the photo, an oval label can be seen as in the photo of the whole bottle.
   const shoulder = silhouette.body[0] > frame.top + 0.4, strict = [labelOf(photo, silhouette, undefined, shoulder), labelOf(photo, longer, strip, false)];
@@ -141,13 +147,13 @@ export async function analyse({ whole: far, close }: { whole?: Pixels; close?: P
 }
 
 /** Without glass at the borders and with even light. Nothing when it is too dark to be seen. */
-function finish(image: Pixels, outlines?: Outlines, oval?: boolean): { image: Pixels; outline?: Outlines } | undefined {
+function finish(image: Pixels, outlines?: Outlines, oval?: boolean): { image: Pixels; outline?: Outlines; /** What was cut off, in pixels. */ left: number; top: number } | undefined {
   if (outlines) coverOutside(image, outlines);
   // An oval was measured: nothing of the glass is left in it.
   const cut = oval ? trim(image, 0) : outlines ? trim(image, 0.12, 0.08, true) : trim(image);
   const outline = outlines && cutOutlines(outlines, image, cut), label = { data: cut.data, width: cut.width, height: cut.height };
   evenLight(label);
-  return tooDark(label) ? undefined : { image: label, outline };
+  return tooDark(label) ? undefined : { image: label, outline, left: cut.left, top: cut.top };
 }
 
 /** Labels behind are full of boxes, such as that of the bar code. With more print right above or below, it is one of them and not the label. */
@@ -162,26 +168,38 @@ function isPanel(photo: Pixels, silhouette: Silhouette, box: LabelBox) {
 export type Front = Pick<Appearance, 'profile'> & { label?: { bottom: number; top: number; width: number }; image?: Pixels };
 
 /**
- * The label behind, from its close photo and as strictly as the one in front. Its shape and its size against the width of
- * the bottle are measured there. No photo shows how high it sits: it is supposed to be level with the middle of the front label.
+ * The label behind, from its close photo and as strictly as the one in front, and with it the second one that many bottles
+ * have right above or below: both in one picture, with an outline each. Shape and size against the width of the bottle are
+ * measured there, and how high it sits by the shoulder. Without a shoulder, it is supposed to be level with the front label.
  */
 export async function analyseBack(photo: Pixels, findBottle: (photo: Pixels) => Promise<Mask>, { profile, label, image }: Front = {}): Promise<Pick<Analysis, 'label' | 'image'>> {
   const silhouette = findSilhouette(photo, await findBottle(photo));
-  const found = silhouette && closeLabel(photo, silhouette, ({ image, box }) =>
-    isPrinted(image) && inGuide(photo, silhouette, box).fills && !isPanel(photo, silhouette, box));
+  const longer = silhouette && past(photo, silhouette), strip = longer && straighten(photo, longer);
+  let second: { box: LabelBox; image: Pixels; arc: number } | undefined;
+  const found = longer && strip && closeLabel(photo, silhouette, ({ image, box, outlines }) => {
+    if (!isPrinted(image)) return false;
+    const other = outlines ? undefined : findSecond(strip, box, [longer.frame.top, longer.frame.base]), seen = other && unroll(photo, silhouette, other);
+    second = seen && isPrinted(seen.image) && isWritten(seen.image) ? { box: other, ...seen } : undefined;
+    // Print right above or below is a label of its own when there is glass between them. A pair is taken from further away.
+    return Boolean(second) || (inGuide(photo, silhouette, box).fills && !isPanel(photo, silhouette, box));
+  });
   if (!found) return {};
   // The front photographed twice is not a label behind.
   if (image && label && (sameLabel(image, found.image) || sharpen(image, 2 * Math.asin(Math.min(1, label.width)), photo))) return {};
   const done = finish(found.image, found.outlines, found.box.oval);
   if (!done) return {};
+  const other = second && finish(second.image), pieces: Piece[] = [{ ...found, done }];
+  if (second && other) pieces.push({ ...second, done: other });
+  const all = joined(pieces), size = all.arc * all.image.height / all.image.width * all.near;
   // Height of the bottle in body radii: from its outline, or from the front label, whose real proportions are known.
   const radius = Math.max(0, ...(profile ?? []).map(([, r]) => r));
   const measured = radius ? 1 / radius : label && image ? 2 * Math.asin(Math.min(1, label.width)) * image.height / image.width / (label.top - label.bottom) : USUAL.tall;
-  const share = found.arc * found.image.height / found.image.width / Math.min(12, Math.max(4, measured));
+  const tall = Math.min(12, Math.max(4, measured)), share = size / tall;
   // Between the base and the shoulder, or as high as the front label reaches.
   const ceiling = Math.max(USUAL.top, label?.top ?? 0), floor = Math.min(0.05, label?.bottom ?? 1);
   if (share > ceiling - floor) return {};
-  const middle = label ? (label.top + label.bottom) / 2 : USUAL.top - share / 2;
-  const bottom = Math.max(floor, Math.min(ceiling - share, middle - share / 2));
-  return { image: done.image, label: { bottom: +bottom.toFixed(4), top: +(bottom + share).toFixed(4), width: front(found.arc), ...(done.outline && { outline: done.outline }) } };
+  const base = profile && heightByShoulder(silhouette, profile), middle = label ? (label.top + label.bottom) / 2 : USUAL.top - share / 2;
+  const placed = base === undefined ? middle - share / 2 : (base - all.bottom) / tall;
+  const bottom = Math.max(floor, Math.min(ceiling - share, placed));
+  return { image: all.image, label: { bottom: +bottom.toFixed(4), top: +(bottom + share).toFixed(4), width: front(all.arc * all.near), ...(all.outline && { outline: all.outline }) } };
 }

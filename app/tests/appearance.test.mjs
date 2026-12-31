@@ -206,3 +206,45 @@ test('a box printed inside the label behind is not the label', async () => {
   for (let y = 10; y < 55; y++) for (let x = 0; x < width; x++) if (mask.data[y * width + x] && y % 12 < 8 && x % 14 < 6) data.set(PAPER, (y * width + x) * 4);
   assert.equal((await analyseBack(photo, async () => mask)).label, undefined);
 });
+
+/** Paints a second label on the straight bottle of `photograph`: dark on its left, as the seals of a denomination are. */
+function addSeal({ photo, mask }, { scale, left, top }, from, to, { plain = false, glued = false } = {}) {
+  const { data, width, height } = photo;
+  for (let j = 0; j < height; j++) for (let i = 0; i < width; i++) {
+    const x = left + i / scale, y = top + j / scale, angle = Math.asin(Math.max(-1, Math.min(1, (x - BOTTLE.x) / BOTTLE.radius)));
+    if (!mask.data[j * width + i]) continue;
+    const down = (y - from) / (to - from), across = (angle / LABEL.half + 1) / 2;
+    if (glued && y > LABEL.bottom - 2 && y < from + 1 && Math.abs(angle) < LABEL.half) data.set(PAPER, (j * width + i) * 4);
+    if (down < 0 || down > 1 || across < 0 || across > 1) continue;
+    const color = plain ? PAPER : across < 0.25 ? [30, 50, 110] : down > 0.25 && down < 0.7 && across > 0.35 && across < 0.9 && Math.floor(across * 60) % 2 ? INK : PAPER;
+    data.set(color, (j * width + i) * 4);
+  }
+}
+
+test('two labels behind come together, each with its outline and at its height', async () => {
+  const view = { scale: 2, left: 130, top: 190, width: 700, height: 1100 }, whole = photograph(), back = photograph({ ...view, turned: true });
+  const from = LABEL.bottom + 25, to = from + 45;
+  addSeal(back, view, from, to);
+  const seen = await analyse({ whole: whole.photo }, async () => whole.mask);
+  const { label, image } = await analyseBack(back.photo, async () => back.mask, { profile: seen.profile, label: seen.label, image: seen.image });
+  assert.equal(label?.outline?.length, 2);
+  share(label.top, (BOTTLE.base - LABEL.top) / tall, 0.04);
+  share(label.bottom, (BOTTLE.base - to) / tall, 0.04);
+  const [text, seal] = label.outline.map((shape) => shape.map(([, y]) => y));
+  share(Math.max(...text), (LABEL.bottom - LABEL.top) / (to - LABEL.top));
+  share(Math.min(...seal), (from - LABEL.top) / (to - LABEL.top));
+  // Its dark side is not taken for glass.
+  near(at(image, 0.1, 1 - (to - from) / (to - LABEL.top) / 2), [30, 50, 110], 60);
+  // The database takes up to four outlines, of 3 to 96 points from 0 to 1.
+  assert.ok(label.outline.flat(2).every((value) => value >= 0 && value <= 1));
+});
+
+test('a second label behind is not made up', async () => {
+  const view = { scale: 2, left: 130, top: 190, width: 700, height: 1100 };
+  for (const options of [{ plain: true }, { glued: true }]) {
+    const back = photograph({ ...view, turned: true });
+    addSeal(back, view, LABEL.bottom + 25, LABEL.bottom + 70, options);
+    const { label } = await analyseBack(back.photo, async () => back.mask);
+    assert.ok(!label?.outline, JSON.stringify(options));
+  }
+});

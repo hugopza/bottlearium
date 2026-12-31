@@ -305,7 +305,9 @@ export function trim({ data, width, height }: Pixels, share = 0.07, allowed = 0.
     return clean < 0 ? 0 : clean;
   };
   const index = (x: number, y: number) => (y * width + x) * 4, deep = Math.round(width * share);
-  const top = sidesOnly ? 0 : extra(width, deep, (depth, i) => index(i, depth)), bottom = sidesOnly ? 0 : extra(width, deep, (depth, i) => index(i, height - 1 - depth));
+  // On a low strip that would already be its text.
+  const flat = Math.min(deep, Math.round(height * 0.1));
+  const top = sidesOnly ? 0 : extra(width, flat, (depth, i) => index(i, depth)), bottom = sidesOnly ? 0 : extra(width, flat, (depth, i) => index(i, height - 1 - depth));
   const left = extra(height, deep, (depth, i) => index(depth, i)), right = extra(height, deep, (depth, i) => index(width - 1 - depth, i));
   const w = width - left - right, h = height - top - bottom, out = new Uint8ClampedArray(w * h * 4);
   for (let y = 0; y < h; y++) out.set(data.subarray(index(left, y + top), index(left + w, y + top)), y * w * 4);
