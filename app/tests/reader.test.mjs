@@ -147,6 +147,14 @@ test('sweet wine: said, or with enough signs; a dry one is not',() => {
   assert.notEqual(kind('Cava Brut','amb un final dolç'),'sweet');
   assert.notEqual(kind('Licor dolç'),'sweet');
 });
+test('rosé wine: said, unless it is sparkling, sweet or white',() => {
+  const kind=(...texts) => { const lines=texts.map((text,i) => line(text,20,40*i)),{ fields }=extractLabel(lines); return (fields.category??suggestCategory({ fields,lines }))?.value; };
+  for(const texts of [['Vi rosat'],['ROSADO'],['Vin Rosé'],['Clarete','Vino de la Tierra']]) assert.equal(kind('Mas Fictici',...texts),'rose',texts[0]);
+  assert.equal(kind('Cava Brut','Rosat'),'sparkling');
+  assert.equal(kind('Vi dolç natural','Rosat'),'sweet');
+  assert.notEqual(kind('Mas Fictici','Blanc de Noirs','Vi de la terra'),'rose');
+  assert.notEqual(kind('Rose','Distilled gin'),'rose');
+});
 test('a line that goes round the bottle is laid flat',() => {
   // A thin dark arc on white: straight, it stays at one height.
   const width=640,height=200,data=new Uint8ClampedArray(width*height*4).fill(255),prob=new Float32Array(width*height),arc=(x) => 60+60*((x-320)/280)**2;

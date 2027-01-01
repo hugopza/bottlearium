@@ -5,6 +5,7 @@ const WINE = { rack: 'wine', clear: false }, SPIRIT = { rack: 'spirit', clear: t
 const KIND = {
   red:       { ...WINE, shape: 'bordeaux', glass: [.11, .17, .06], soak: [70, 200, 180], caps: ['#1f4a37', '#74191f', '#7b2427', '#222126', '#8c2a24', '#33272b'] },
   white:     { ...WINE, shape: 'burgundy', glass: [.60, .61, .28], soak: [1.5, 3, 17], caps: ['#c7a552', '#31506a', '#8f9a6a', '#d8d2c0'] },
+  rose:      { ...WINE, shape: 'bordeaux', glass: [.86, .86, .82], soak: [1.5, 15, 13], caps: ['#d9a9a0', '#c9c3b4', '#b9975a', '#8c2f3a'] },
   sparkling: { ...WINE, shape: 'sparkling', glass: [.105, .18, .075], soak: [1.5, 4, 18], caps: ['#b9975a', '#8c2f3a', '#2b2b30', '#c9c3b4'] },
   sweet:     { ...WINE, shape: 'bordeaux', glass: [.62, .56, .30], soak: [4, 14, 44], caps: ['#b9975a', '#3a2415', '#7b2427', '#2b2b30'] },
   whisky:    { ...SPIRIT, shape: 'square', soak: [5.5, 19, 50], caps: ['#1b1714', '#3a2415', '#5a4630'], liquid: '#b0651c' },

@@ -24,7 +24,7 @@ const AMBIGUOUS=new Set(['toro','valencia','tarragona','alicante','cassis','bade
 // Order matters: a spirit word wins over a colour word ("rhum blanc" is rum).
 const CATEGORIES: [Category,string][]=[['whisky','whisky|whiskey|bourbon|single malt|scotch'],['rum','rum|rhum|ron'],['gin','gin'],['vodka','vodka'],['tequila','tequila|mezcal'],
 ['brandy','brandy|cognac|armagnac|brandi'],['beer','beer|cervesa|cerveza|biere|birra|lager|ipa'],['sparkling','cava|champagne|prosecco|brut|cremant|espumoso|escumos|spumante'],
-['red','vi negre|vino tinto|tinto|vin rouge|rouge|red wine|vino rosso|rosso'],['white','vi blanc|vino blanco|vin blanc|white wine|vino bianco|vinho branco|weisswein|bile']];
+['rose','vi rosat|vino rosado|vin rose|rose wine|rosat|rosado|rosato'],['red','vi negre|vino tinto|tinto|vin rouge|rouge|red wine|vino rosso|rosso'],['white','vi blanc|vino blanco|vin blanc|white wine|vino bianco|vinho branco|weisswein|bile']];
 const FOUNDED=/\b(since|depuis|desde|des de|est|estd|established|founded|fundad[ao]|fundat|anno|dal|seit|maison fondee)\b/;
 const GRAPES='garnatxa|garnacha|grenache|tempranillo|ull de llebre|carinyena|samso|cabernet|sauvignon|merlot|syrah|shiraz|chardonnay|macabeu|xarel lo|parellada|albarino|verdejo|riesling|pinot|noir|gris|primitivo|monastrell|malbec|moscatell?|muscat|bobal|mencia|graciano|mazuelo|viura|godello|treixadura|carmenere|viognier|marsanne|roussanne|semillon|chenin|gamay|cinsault|mourvedre|carignan|sangiovese|nebbiolo|barbera|trebbiano|vermentino|glera|weissburgunder|spatburgunder|grauburgunder|silvaner|dornfelder|gewurztraminer|zinfandel|touriga|alvarinho|pinotage|negra|tinta|blanca';
 // Words that describe a bottle but never name it on their own.
@@ -189,7 +189,7 @@ export function extractLabel(lines: Line[],{ now=new Date().getFullYear(),knownP
   }
 
   // The colour of its kind of drink says less than the sweetness: a "vi blanc dolç" is a sweet wine.
-  if(!category||category.value==='white'||category.value==='red') {
+  if(!category||['white','red','rose'].includes(category.value)) {
     const sweet=sweetness(all,{ volume: only(volumes)?.value,abv: only(abvs)?.value });
     if(sweet) category=field<Category>('sweet',sweet,true);
   }
