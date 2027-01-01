@@ -4,6 +4,8 @@ export type Live = {
   readonly canvas: HTMLCanvasElement;
   /** Whether there is a label behind. */
   readonly back: boolean;
+  /** Changes the label behind, and nothing else, for that of this bottle. */
+  renew(bottle: CellarBottle): Promise<void>;
   /** Adds it to the box of the picture, which is this tall, in % of the box. */
   show(over: HTMLElement, height: number): void;
   /** Angle in radians, 0 as in the picture. zoom: how much larger the page shows it. */

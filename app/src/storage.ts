@@ -211,6 +211,16 @@ export class CollectionStore {
     });
   }
 
+  /** The backs of these bottles, or of all, whose label was not found are to be looked at again. */
+  forgetBackRead(bottleIds?: string[]) {
+    return this.transact(['bottles'], 'readwrite', async (transaction) => {
+      const store = transaction.objectStore('bottles');
+      for (const bottle of await request<Bottle[]>(store.getAll())) {
+        if (bottle.backRead && !bottle.appearance?.backLabel && (!bottleIds || bottleIds.includes(bottle.id))) store.put({ ...bottle, backRead: undefined });
+      }
+    });
+  }
+
   /** Replaces the favourites, in the given order. */
   setFavorites(bottleIds: string[]) {
     return this.transact(['bottles'], 'readwrite', async (transaction) => {

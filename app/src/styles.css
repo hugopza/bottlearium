@@ -214,6 +214,8 @@ dialog.camera[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) aut
 .finder [role="alert"] { padding: 24px; color: #fff; text-align: center; }
 .guide { position: relative; pointer-events: none; }
 .guide.label { height: min(68%, 108vw); aspect-ratio: .8; max-width: 86%; border: 1.5px solid #fffd; border-radius: 26px; box-shadow: 0 0 0 100vmax #0005; }
+/* Behind there are often two labels, one above the other: both have to fit. */
+.guide.back { height: 88%; aspect-ratio: .46; }
 .guide.bottle { height: 90%; }
 .guide svg { display: block; height: 100%; overflow: visible; fill: none; stroke: #fffc; stroke-width: 1.5; filter: drop-shadow(0 0 3px #0008); }
 .guide svg path { vector-effect: non-scaling-stroke; }

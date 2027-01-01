@@ -153,7 +153,7 @@ export function Camera({ photos, only, onPhoto, onDone, onClose }: {
     </header>
     <div ref={finder} className="finder">
       <video ref={video} hidden={!!error} autoPlay playsInline muted onPlaying={(event) => setReady(Boolean(event.currentTarget.srcObject))} />
-      {error ? <p role="alert">{error}</p> : <div ref={guide} className={`guide ${kind === 'whole' ? 'bottle' : 'label'}`} aria-hidden="true">
+      {error ? <p role="alert">{error}</p> : <div ref={guide} className={`guide ${kind === 'whole' ? 'bottle' : kind === 'back' ? 'label back' : 'label'}`} aria-hidden="true">
         {kind === 'whole' && <svg viewBox="0 0 100 330"><path d="M38 6q0-4 4-4h16q4 0 4 4v84c0 26 33 24 33 62v164q0 12-12 12H17q-12 0-12-12V152c0-38 33-36 33-62z" /></svg>}
       </div>}
       {taken > 0 && <span key={taken} className="blink" />}

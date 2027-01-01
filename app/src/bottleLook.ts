@@ -11,6 +11,13 @@ export const toDrawing = ({ bottle, product, edition, geometry }: BottleView): C
   shape: geometry?.shape, appearance: bottle.appearance, example: examples.has(bottle.id),
 });
 
+const blank = new Blob([]);
+/** The same, seen from behind too: plain paper, as high as the front label, while the one there is being read. */
+export function toTurning(view: BottleView): CellarBottle {
+  const bottle = toDrawing(view), { label } = bottle.appearance ?? {};
+  return lacksBack(view) ? { ...bottle, appearance: { ...bottle.appearance, backLabel: { bottom: label?.bottom ?? 0.3, top: label?.top ?? 0.6, width: Math.min(label?.width ?? 0.8, 0.9), blob: blank } } } : bottle;
+}
+
 /** The photos are still being read. Afterwards there is always an appearance, even an empty one. */
 export const isBeingRead = ({ bottle }: BottleView) => !bottle.appearance && !examples.has(bottle.id) && Boolean(bottle.photo ?? bottle.labels?.front);
 
@@ -18,7 +25,7 @@ export const isBeingRead = ({ bottle }: BottleView) => !bottle.appearance && !ex
 export const isWaiting = (view: BottleView) => isBeingRead(view) || Boolean(view.bottle.labelComing && !view.bottle.appearance?.label);
 
 /** The drawing can already be shown, but the photo of the back is still to be looked at. */
-export const lacksBack = (view: BottleView) => {
+export function lacksBack(view: BottleView) {
   const { labels, backRead, appearance } = view.bottle;
   return Boolean(labels?.back) && !isBeingRead(view) && (backRead ? backRead !== labels!.back!.id : !appearance?.backLabel);
-};
+}

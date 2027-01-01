@@ -37,15 +37,16 @@ export async function createLive(bottle, wanted = () => true) {
     const scene = new THREE.Scene(), eye = new THREE.OrthographicCamera(-box.width / 2 * reach, box.width / 2 * reach, box.top, box.bottom - low, .1, 20), a = Math.atan(TILT), away = 6, turning = new THREE.Group()
     eye.position.set(0, f.h / 2 + away * Math.sin(a), away * Math.cos(a)); eye.lookAt(0, f.h / 2, 0); scene.add(turning)
     const paper = async (geometry, { label, span }, src, behind) => {
-      const image = src && await openLabel(src).catch(() => undefined); if (behind && !image) return false
+      const image = src?.size ? await openLabel(src).catch(() => undefined) : undefined; if (behind && !image && src.size) return   // an empty one is plain paper, until the real one is read
       const c = document.createElement('canvas'), size = v => Math.min(2048, Math.max(1024, v ?? 0)); c.width = size(image?.width); c.height = size(image?.height)   // every detail of the photo
       drawLabel(c.getContext('2d', { willReadFrequently: true }), bottle, 0, 0, c.width, image, c.height, behind); image?.close()
-      const map = keep(new THREE.CanvasTexture(c)); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()); renderer.initTexture(map); c.width = c.height = 0
+      const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()); renderer.initTexture(map); c.width = c.height = 0
       const uniforms = { map: { value: map }, size: { value: new THREE.Vector2(span * f.r, label[1] - label[0]) }, look: { value: new THREE.Vector3(0, -Math.sin(a), -Math.cos(a)) } }
-      turning.add(new THREE.Mesh(geometry, keep(new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms, transparent: true })))); return true
+      const mesh = new THREE.Mesh(geometry, new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms, transparent: true }))
+      turning.add(mesh); return keep({ dispose() { turning.remove(mesh); geometry.dispose(); map.dispose(); mesh.material.dispose() } })
     }
-    const shapes = parts(l, 96, true); for (const g of Object.values(shapes)) keep(g)
-    await paper(shapes.label, f, l.image); const back = !!l.back && await paper(shapes.back, l.back, l.back.image, true)
+    const { back: behind, ...shapes } = parts(l, 96, true); for (const g of Object.values(shapes)) keep(g)
+    await paper(shapes.label, f, l.image); let back = l.back && await paper(behind, l.back, l.back.image, true); if (!back) behind?.dispose()
     if (square) {
       const pmrem = new THREE.PMREMGenerator(renderer), room = studioScene(); scene.environment = keep(pmrem.fromScene(room, 0, .1, 50, { size: 256 })).texture
       room.traverse(o => { o.geometry?.dispose(); o.material?.dispose() }); pmrem.dispose()
@@ -57,7 +58,14 @@ export async function createLive(bottle, wanted = () => true) {
     Object.assign(canvas.style, { width: `${reach * 100}%`, left: `${(1 - reach) * 50}%` }); if (square) canvas.className = 'whole'
     const tall = box.top - box.bottom
     return {
-      canvas, back, dispose,
+      canvas, get back() { return !!back }, dispose,
+      // Another label behind, or none, while it turns.
+      async renew(next) {
+        const other = look(next).back, geometry = other && parts({ ...l, back: other }, 96, true).back, before = back
+        bottle = next; l.back = other; const now = other && await paper(geometry, other, other.image, true)
+        if (!renderer) { now?.dispose(); return }
+        before?.dispose(); back = now; if (!now) geometry?.dispose()
+      },
       show(over, height) {
         canvas.style.height = `${height * (1 + low / tall)}%`; canvas.style.bottom = `${-height * low / tall}%`
         if (glass) { glass.className = 'glass'; glass.style.height = `${height}%`; over.append(glass) } over.append(canvas)

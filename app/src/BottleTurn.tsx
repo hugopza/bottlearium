@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { PointerEvent } from 'react';
 import { BottleImage } from './BottleImage.tsx';
-import { isWaiting, toDrawing } from './bottleLook.ts';
+import { isWaiting, toDrawing, toTurning } from './bottleLook.ts';
 import type { Live } from './cellar3d/live.js';
 import { keyOf } from './cellar3d/portraits.js';
 import { bottleName } from './model.ts';
@@ -43,7 +43,9 @@ class Turner {
     try {
       const { createLive } = await import('./cellar3d/live.js');
       if (this.gone) return;
-      const live = await createLive(toDrawing(this.view), () => !this.gone);
+      let { view } = this;
+      const live = await createLive(toTurning(view), () => !this.gone);
+      while (this.view !== view && !this.gone) { view = this.view; await live.renew(toTurning(view)); }
       if (this.gone || !this.picture) { live.dispose(); this.asked = false; return; }
       live.canvas.setAttribute('aria-hidden', 'true');
       live.canvas.addEventListener('webglcontextlost', () => { if (this.live === live) this.rest(); }); // The picture is back; the next touch starts again.
@@ -51,6 +53,14 @@ class Turner {
       this.live = live;
       if (this.angle) this.ask(); else live.draw(0);
     } catch { /* Without WebGL the picture stays. */ }
+  }
+  /** The label behind was read, or there is none: it changes where it is, even while the person looks at it. */
+  async renew(view: BottleView) {
+    this.view = view;
+    const { live } = this;
+    if (!live) return;
+    await live.renew(toTurning(view)).catch(() => {});
+    if (this.live === live) this.ask();
   }
   /** One look around, to show that it turns and whether there is something behind. */
   async greet() {
@@ -113,8 +123,9 @@ export function BottleTurn({ view }: { view: BottleView }) {
   const root = useRef<HTMLDivElement>(null), turner = useRef<Turner>(undefined);
   const latest = useRef(view);
   latest.current = view;
-  const pending = isWaiting(view), back = view.bottle.appearance?.backLabel;
-  const key = useMemo(() => `${pending} ${keyOf(toDrawing(view))} ${JSON.stringify(back)}`, [view, pending, back]);
+  const pending = isWaiting(view);
+  const key = useMemo(() => `${pending} ${keyOf(toDrawing(view))}`, [view, pending]);
+  const back = useMemo(() => JSON.stringify(toTurning(view).appearance?.backLabel), [view]), shownBack = useRef(back);
   useEffect(() => {
     const own = turner.current = new Turner(root.current!, latest.current), element = root.current!;
     let stop: (() => void) | undefined;
@@ -122,6 +133,10 @@ export function BottleTurn({ view }: { view: BottleView }) {
     if (own.picture?.complete) start(); else element.addEventListener('load', start, true); // Only once the picture is there.
     return () => { element.removeEventListener('load', start, true); stop?.(); own.end(); };
   }, [key]);
+  useEffect(() => {
+    if (shownBack.current !== back) void turner.current!.renew(latest.current);
+    shownBack.current = back;
+  }, [back]);
 
   const drag = useRef<Drag>(undefined), tapped = useRef(0), fingers = useRef(new Map<number, [number, number]>()), apart = useRef(0);
   const spread = () => { const [a, b] = fingers.current.values(); return Math.hypot(a[0] - b[0], a[1] - b[1]); };

@@ -136,7 +136,13 @@ function App({ account }: { account?: AccountPart }) {
     refreshQueries();
   }, [store]);
   // Bottles saved before their photos were read. Whatever fails is tried again the next time the app opens.
-  useEffect(() => { if (store && data) void fillLooks(store, refresh).catch(() => {}); }, [store, data, refresh]);
+  useEffect(() => {
+    if (!store || !data) return;
+    const fill = () => { if (!document.hidden) void fillLooks(store, refresh).catch(() => {}); };
+    fill();
+    document.addEventListener('visibilitychange', fill);
+    return () => document.removeEventListener('visibilitychange', fill);
+  }, [store, data, refresh]);
   useEffect(() => store && account?.watch(refresh), [store, account, refresh]);
   const api = useMemo(() => store && (account?.api ?? new LocalSocial(store)), [store]);
   const session = useMemo<Session | undefined>(() => store && data && api && {

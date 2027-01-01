@@ -158,7 +158,26 @@ async function patiently<T>(key: string, read: () => Promise<T>): Promise<{ valu
   } finally { removeEventListener('pagehide', leave); }
 }
 
-const PAIRS = 'bottlearium-back-pairs-2', looked = new Set<string>();
+// Reading may fail for reasons of the moment, such as memory: what could not be read is tried again another day.
+const FAILED = 'bottlearium-back-failed', LATER = 12 * 3600 * 1000;
+type Failed = Record<string, number>;
+const failedBacks = (): Failed => { try { return JSON.parse(localStorage.getItem(FAILED) ?? '{}'); } catch { return {}; } };
+const keepFailed = (failed: Failed) => { try { localStorage.setItem(FAILED, JSON.stringify(failed)); } catch { /* Not tried again. */ } };
+
+const AGAIN = 'bottlearium-back-again-3';
+/** Once on each device, backs in which an earlier version found nothing; and those that failed, when it is time. */
+async function lookAgain(store: CollectionStore) {
+  let again = false;
+  try { again = !localStorage.getItem(AGAIN); } catch { /* Without memory of it, it would be done every time. */ }
+  if (again) { await store.forgetBackRead(); localStorage.setItem(AGAIN, '1'); }
+  const failed = failedBacks(), due = Object.keys(failed).filter((id) => Date.now() - failed[id] > LATER);
+  if (!due.length) return;
+  await store.forgetBackRead(due);
+  for (const id of due) delete failed[id];
+  keepFailed(failed);
+}
+
+const PAIRS = 'bottlearium-back-pairs-3', looked = new Set<string>();
 let pairFailed = false;
 
 /**
@@ -168,7 +187,7 @@ let pairFailed = false;
 async function findPair(store: CollectionStore, onReady: () => Promise<void>) {
   try { if (localStorage.getItem(PAIRS)) return false; } catch { return false; }
   const one = (await store.snapshot()).bottles.map(({ bottle }) => bottle).find(({ id, labels, backRead, appearance }) =>
-    !looked.has(id) && labels?.back && backRead === labels.back.id && (appearance?.backLabel?.outline?.length ?? 0) < 2);
+    !looked.has(id) && labels?.back && backRead === labels.back.id && appearance?.backLabel && (appearance.backLabel.outline?.length ?? 0) < 2);
   if (!one) {
     if (!pairFailed) try { localStorage.setItem(PAIRS, '1'); } catch { /* Looked for again next time. */ }
     return false;
@@ -176,7 +195,7 @@ async function findPair(store: CollectionStore, onReady: () => Promise<void>) {
   looked.add(one.id);
   const back = one.labels!.back!, key = `pair-${back.id}`, label = (await patiently(key, () => backOf(back, one.appearance)))?.value;
   forgetCount(key);
-  if (label && (!one.appearance?.backLabel || (label.outline?.length ?? 0) > 1)) {
+  if ((label?.outline?.length ?? 0) > 1) {
     // What could not be saved is looked for again the next time that the app opens.
     try { await store.setBackLabel(one, label); } catch { pairFailed = true; return true; }
     await onReady();
@@ -191,6 +210,7 @@ export async function fillLooks(store: CollectionStore, onReady: () => Promise<v
   if (filling) return;
   filling = true;
   try {
+    await lookAgain(store);
     for (;;) {
       const { bottles } = await store.snapshot(), plain = bottles.find(isBeingRead)?.bottle;
       const next = plain ?? bottles.find(lacksBack)?.bottle;
@@ -201,7 +221,11 @@ export async function fillLooks(store: CollectionStore, onReady: () => Promise<v
       const photos = { front: next.labels?.front, whole: next.photo }, back = next.labels?.back;
       const key = plain ? keyOf(photos) : `back-${back!.id}`;
       if (plain) await store.setAppearance(next, (await patiently(key, () => lookOf(photos)))?.value ?? {});
-      else await store.setBackLabel(next, (await patiently(key, () => backOf(back!, next.appearance)))?.value);
+      else {
+        const read = await patiently(key, () => backOf(back!, next.appearance));
+        if (!read) keepFailed({ ...failedBacks(), [next.id]: Date.now() });
+        await store.setBackLabel(next, read?.value);
+      }
       forgetCount(key);
       await onReady();
     }

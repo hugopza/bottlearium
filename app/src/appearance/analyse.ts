@@ -170,19 +170,21 @@ type Seen = { box: Found['box']; image: Pixels; arc: number; outlines?: Outlines
 /** Clean, the main one first; those too dark to be seen are left out. */
 const finished = (labels: Seen[]): Piece[] => labels.flatMap((label) => {
   const done = label.inView ? asSeen(label.image, label.inView) : finish(label.image, label.outlines, label.box.oval);
-  return done ? [{ ...label, done }] : [];
+  if (!done) return [];
+  // Paper seen in little light gets some more. What is dark by itself, such as print on glass, stays dark.
+  const { data } = done.image, lights = Array.from({ length: 2000 }, (_, i) => { const p = Math.floor(i / 2000 * data.length / 4) * 4; return luma(data[p], data[p + 1], data[p + 2]); });
+  const light = quantile(lights, 0.8), gain = label.inView === 'print' || light < 50 ? 1 : Math.min(1.5, 190 / light);
+  if (gain > 1) for (let p = 0; p < data.length; p++) if (p % 4 < 3) data[p] *= gain;
+  return [{ ...label, done }];
 });
 
-/** Its edges are not as sure as others: only what is clearly glass goes, and a label seen in little light gets some. */
+/** Its edges are not as sure as others: only what is clearly glass goes. */
 function asSeen(image: Pixels, kind: 'paper' | 'print'): Piece['done'] | undefined {
   if (kind === 'print') return tooDark(image) ? undefined : { image, left: 0, top: 0 };
   const { left, right, top, bottom } = glassAround(image), width = image.width - left - right, height = image.height - top - bottom;
   const label: Pixels = { data: new Uint8ClampedArray(width * height * 4), width, height };
   for (let y = 0; y < height; y++) { const from = ((y + top) * image.width + left) * 4; label.data.set(image.data.subarray(from, from + width * 4), y * width * 4); }
   evenLight(label);
-  const lights = Array.from({ length: 2000 }, (_, i) => { const p = Math.floor(i / 2000 * width * height) * 4; return luma(label.data[p], label.data[p + 1], label.data[p + 2]); });
-  const gain = Math.min(1.5, 190 / Math.max(1, quantile(lights, 0.8)));
-  if (gain > 1) for (let p = 0; p < label.data.length; p++) if (p % 4 < 3) label.data[p] *= gain;
   return tooDark(label) ? undefined : { image: label, left, top };
 }
 

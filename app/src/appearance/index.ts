@@ -15,7 +15,7 @@ export type BottlePhotos = {
 /** The models could not be downloaded: worth trying again later. */
 export class DownloadError extends Error {}
 
-const PATIENCE = 90000, DOWNLOAD = 300000;
+const PATIENCE = 90, DOWNLOAD = 300; // In seconds.
 let waiting: Promise<unknown> = Promise.resolve(); // one bottle, and one worker, at a time
 
 /**
@@ -42,19 +42,21 @@ function read(question: Question, signal?: AbortSignal): Promise<Appearance> {
     if (signal?.aborted) return reject(signal.reason);
     const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
     const finish = (done: () => void) => {
-      clearTimeout(timer);
+      clearInterval(timer);
       signal?.removeEventListener('abort', abort);
       worker.terminate(); // Gives all its memory back.
       done();
     };
     const abort = () => finish(() => reject(signal!.reason));
-    let timer = setTimeout(() => finish(() => reject(new DownloadError())), DOWNLOAD);
+    // Counted second by second: while the phone keeps the app asleep the worker sleeps too, and that is not its fault.
+    let left = DOWNLOAD, late = () => new DownloadError() as Error;
+    const timer = setInterval(() => { if (!--left) finish(() => reject(late())); }, 1000);
     signal?.addEventListener('abort', abort);
     worker.onerror = (event) => finish(() => reject(new Error(event.message)));
     worker.onmessage = ({ data }: MessageEvent<Answer>) => {
       if (data === 'ready') {
-        clearTimeout(timer);
-        timer = setTimeout(() => finish(() => reject(new Error('Timeout'))), PATIENCE);
+        left = PATIENCE;
+        late = () => new Error('Timeout');
       } else if ('failed' in data) finish(() => reject(data.failed === 'download' ? new DownloadError() : new Error(data.failed)));
       else finish(() => {
         const { label, labelBlob, ...rest } = data;
