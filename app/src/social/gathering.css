@@ -19,3 +19,8 @@
 .gathering header > button { margin-right: -10px; color: var(--muted); }
 .gathering .sheet button { overflow-wrap: anywhere; }
 .companions a { color: var(--green); font-weight: 600; }
+.joint { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 48px; }
+.joint > span:last-child { display: grid; min-width: 0; }
+.joint strong { white-space: normal; }
+.pair { display: flex; flex: none; }
+.pair > * + * { margin-left: -12px; margin-top: 10px; box-shadow: 0 0 0 2px var(--paper, #f8f6f0); }

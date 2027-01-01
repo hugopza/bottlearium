@@ -178,7 +178,7 @@ test('all members can contribute, but the post names only visible participants a
   assert.doesNotMatch(JSON.stringify(post), /Guest/);
   assert.deepEqual(post.photoIds, []);
   assert.deepEqual(await files(viewer, b), []);
-  assert.deepEqual(await posts(viewer, b), []);
+  assert.deepEqual(ids(await posts(viewer, b)), [post.id]);
   assert.equal(await gathering(viewer, mine), null);
   await d.call(b, 'update_profile', { changes: { isPrivate: true } });
   assert.deepEqual(await companions(viewer, a), [c]);
@@ -422,4 +422,64 @@ test('pending and accepted count towards ten, identical deliveries use one slot,
   for (let i = 10; i < 60; i++) await remove(a, m, await invite(a, m, guests[10]));
   await assert.rejects(invite(a, m, guests[10]), /too_many/);
   assert.deepEqual(await invitations(guests[10]), []);
+});
+
+test('the post of the host belongs to all who accepted: their profiles, their followers and nobody else', async () => {
+  const label = uuid(), original = uuid(), photo = uuid();
+  const { a, b, m, wine } = await setup({ hidden: true, look: { label: { id: label, bottom: 0.1, top: 0.4, width: 0.9 } }, share: { audience: 'followers', precision: 'region' } });
+  await upload(a, label, 'labels');
+  for (const id of [original, photo]) await upload(a, id);
+  await addPhotos(a, [{ id: original, item_id: wine.id, kind: 'whole' }, { id: photo, item_id: m, kind: 'memory' }]);
+  const fan = await person(), stranger = await person();
+  await follow(fan, b);
+  const feed = async (me) => ids(await d.call(me, 'get_feed'));
+  const sees = async (me) => [await feed(me), ids(await posts(me, b)), await files(me, a), await files(me, a, 'labels')];
+  const nothing = [[], [], [], []];
+
+  // Nothing before accepting.
+  const invitation = await invite(a, m, b);
+  assert.deepEqual(await sees(fan), nothing);
+  const copy = uuid();
+  await upload(b, copy, 'labels');
+  const theirs = await d.call(b, 'answer_invitation', { invitation, accept: true, labels: { label: { source: label, id: copy } } });
+  const [post] = await posts(a, a);
+  assert.deepEqual(await sees(fan), [[post.id], [post.id], [photo], [label]]);
+  const [seen] = await d.call(fan, 'get_feed');
+  assert.deepEqual([seen.joint, ids(seen.companions), seen.bottle.name, seen.region, seen.exact, seen.lat], [true, [b], wine.name, entry.region, null, null]);
+  assert.deepEqual(await sees(stranger), nothing);
+  assert.deepEqual(await feed(b), [post.id]);
+  await assert.rejects(d.rows(null, 'select * from posts'), { code: '42501' });
+
+  // They can take part, but the private profile of the host stays closed.
+  await d.call(fan, 'set_like', { post: post.id, liked: true });
+  await d.call(fan, 'add_comment', { post: post.id, body: 'Salut' });
+  const again = await d.call(fan, 'get_post', { post: post.id });
+  assert.deepEqual([again.likes, again.comments], [1, 1]);
+  assert.deepEqual(await d.call(fan, 'get_cellar', { person: a }), []);
+  assert.deepEqual(await posts(fan, a), [seen].map(({ cursor, ...rest }) => ({ ...rest, likes: 1, liked: true, comments: 1, cursor })));
+
+  // Following both, it comes once.
+  await mutual(fan, a);
+  assert.deepEqual(await feed(fan), [post.id]);
+  await d.call(fan, 'unfollow_person', { person: a });
+
+  // What the guest publishes is not on the profile of the host.
+  const mine = (await cellar(b)).memories.find(({ id }) => id === theirs);
+  await d.call(b, 'save_memory', { memory: { ...mine, audience: 'public', precision: 'none' } });
+  assert.equal((await posts(a, a)).length, 1);
+  const own = (await posts(fan, b)).find(({ author }) => author.id === b);
+  assert.equal(own.joint ?? false, false);
+
+  // A private guest shows it to their followers only; a block or leaving ends it at once.
+  await d.call(b, 'update_profile', { changes: { isPrivate: true } });
+  assert.deepEqual(await posts(stranger, b), []);
+  assert.equal((await feed(fan)).length, 2);
+  await d.call(a, 'block_person', { person: fan });
+  assert.deepEqual(await feed(fan), [own.id]);
+  assert.deepEqual([await files(fan, a), await files(fan, a, 'labels')], [[], []]);
+  await d.call(a, 'unblock_person', { person: fan });
+  assert.equal((await feed(fan)).length, 2);
+  await d.call(b, 'leave_gathering', { memory: theirs });
+  assert.deepEqual(await feed(fan), [own.id]);
+  assert.deepEqual(await files(fan, a), []);
 });

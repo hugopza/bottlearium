@@ -317,22 +317,122 @@ create function public.leave_gathering(me uuid, memory uuid) returns void
 language sql set search_path = ''
 as $$ select private.expect(me); select private.leave_gathering(memory) $$;
 
+-- One post for the whole table: the host's. It is also on the profile of whoever accepted, and their followers see it.
+-- What a guest publishes stays theirs alone, or the same evening would appear twice.
+create function private.joint_people(author uuid, memory uuid) returns setof uuid
+language sql stable security definer set search_path = ''
+as $$
+  select t.person_id from private.tastings h join private.tastings t on t.gathering = h.gathering and not t.host
+  where h.person_id = author and h.memory_id = memory and h.host and t.memory_id is not null
+    and not exists (select from public.blocks where (blocker_id, blocked_id) in ((t.person_id, author), (author, t.person_id)))
+$$;
+
+create function private.can_see_post(author uuid, memory uuid, audience text) returns boolean
+language sql stable security definer set search_path = ''
+as $$
+  select private.can_view_post(author, audience) or (auth.uid() is not null and not private.blocked_with(author) and exists (
+    select from private.joint_people(author, memory) person where private.can_view_post(person, audience)))
+$$;
+alter policy "Visible posts" on public.posts using (private.can_see_post(author_id, memory_id, audience));
+
+create function private.joint_posts(person uuid) returns setof uuid
+language sql stable security definer set search_path = ''
+as $$
+  select p.id from private.tastings t join private.tastings h on h.gathering = t.gathering and h.host
+  join public.posts p on p.author_id = h.person_id and p.memory_id = h.memory_id
+  where t.person_id = person and t.memory_id is not null and not t.host and private.can_view_profile(person)
+    and person in (select private.joint_people(p.author_id, p.memory_id))
+    and private.can_see_post(p.author_id, p.memory_id, p.audience)
+$$;
+
+create or replace function private.latest_posts(after text) returns table (id uuid)
+language sql stable security definer rows 21 set search_path = ''
+as $$
+  with people as (
+    select auth.uid() as person union all select followee_id from public.follows where follower_id = auth.uid() and accepted
+  )
+  select latest.id from (
+    (select own.id, own.published_at from people cross join lateral (
+      select p.id, p.published_at from public.posts p where p.author_id = people.person
+        and (after is null or (p.published_at, p.id) < (split_part(after, '|', 1)::timestamptz, split_part(after, '|', 2)::uuid))
+      order by p.published_at desc, p.id desc limit 21
+    ) own)
+    union
+    (select p.id, p.published_at from people cross join lateral private.joint_posts(people.person) joint
+      join public.posts p on p.id = joint
+      where after is null or (p.published_at, p.id) < (split_part(after, '|', 1)::timestamptz, split_part(after, '|', 2)::uuid))
+  ) latest order by latest.published_at desc, latest.id desc limit 21
+$$;
+
+create or replace function public.get_posts(me uuid, person uuid, after text default null) returns setof jsonb
+language sql stable set search_path = ''
+as $$
+  select private.expect(me);
+  select private.post_json(p.id) || jsonb_build_object('cursor', p.published_at::text || '|' || p.id)
+  from public.posts p
+  where (p.author_id = person or p.id in (select private.joint_posts(person)))
+    and (after is null or (p.published_at, p.id) < (split_part(after, '|', 1)::timestamptz, split_part(after, '|', 2)::uuid))
+  order by p.published_at desc, p.id desc limit 21
+$$;
+
+create or replace function private.like_count(post uuid) returns bigint
+language sql stable security definer set search_path = ''
+as $$
+  select case when exists (select from public.posts where id = post and private.can_see_post(author_id, memory_id, audience)) then
+    (select count(*) from public.likes where post_id = post) else 0 end
+$$;
+
+create or replace function private.comment_count(post uuid) returns bigint
+language sql stable security definer set search_path = ''
+as $$
+  select case when exists (select from public.posts where id = post and private.can_see_post(author_id, memory_id, audience)) then
+    (select count(*) from public.comments where post_id = post and author_id not in (select private.separated_people())) else 0 end
+$$;
+
+-- A follower of a guest may see the post without seeing the host's cellar: only this bottle, and only what is drawn of it.
+create function private.post_bottle(post uuid) returns jsonb
+language sql stable security definer set search_path = ''
+as $$
+  select private.bottle_json(b) from public.posts p join public.bottles b on b.owner_id = p.author_id and b.id = p.bottle_id
+  where p.id = post and private.can_see_post(p.author_id, p.memory_id, p.audience)
+$$;
+
+create function private.joint_file(path text) returns boolean
+language plpgsql stable security definer set search_path = ''
+as $$
+declare
+  folder uuid;
+  file text := split_part(path, '/', 2);
+begin
+  if auth.uid() is null or path !~ '^[0-9a-f-]{36}/[0-9a-f-]{36}$' then return false; end if;
+  folder := split_part(path, '/', 1)::uuid;
+  return exists (select from public.posts p join public.bottles b on b.owner_id = p.author_id and b.id = p.bottle_id
+    where p.author_id = folder and private.can_see_post(p.author_id, p.memory_id, p.audience)
+      and ((file::uuid = any (p.photo_ids) and not private.is_original(folder, file::uuid))
+        or file in (b.appearance #>> '{label,id}', b.appearance #>> '{backLabel,id}')));
+exception when invalid_text_representation then
+  return false;
+end
+$$;
+create policy "Files of joint posts" on storage.objects for select to authenticated
+  using (bucket_id in ('photos', 'labels') and private.joint_file(name));
+
 -- Apply both profile checks on every reading. Never materialise a guest list in public.posts.
 create function private.companions(post uuid) returns jsonb
 language sql stable security definer set search_path = ''
 as $$
   select case when count(*) = 0 then '{}'::jsonb else
-    jsonb_build_object('companions', jsonb_agg(private.person_ref(t.person_id) order by t.created_at)) end
+    jsonb_build_object('companions', jsonb_agg(private.person_ref(t.person_id) order by t.created_at), 'joint', bool_or(a.host)) end
   from public.posts p join private.tastings a on a.person_id = p.author_id and a.memory_id = p.memory_id
   join private.tastings t on t.gathering = a.gathering and t.memory_id is not null and t.person_id <> a.person_id
-  where p.id = post and private.can_view_post(p.author_id, p.audience) and private.can_view_profile(t.person_id)
+  where p.id = post and private.can_see_post(p.author_id, p.memory_id, p.audience) and private.can_view_profile(t.person_id)
     and not exists (select from public.blocks where (blocker_id, blocked_id) in
       ((t.person_id, a.person_id), (a.person_id, t.person_id)))
 $$;
 create or replace function private.post_json(post uuid) returns jsonb
 language sql stable set search_path = ''
 as $$
-  select jsonb_build_object('id', p.id, 'author', private.person_ref(p.author_id), 'bottle', private.bottle_json(b),
+  select jsonb_build_object('id', p.id, 'author', private.person_ref(p.author_id), 'bottle', private.post_bottle(p.id),
     'title', p.title, 'comment', p.comment, 'location', p.location,
     'region', p.region, 'exact', p.exact, 'lat', p.lat, 'lon', p.lon, 'date', p.date, 'rating', p.rating,
     'photoIds', p.photo_ids, 'publishedAt', p.published_at,
@@ -340,16 +440,15 @@ as $$
     'liked', exists (select from public.likes where post_id = p.id and user_id = auth.uid()),
     'saved', exists (select from public.saves where post_id = p.id and user_id = auth.uid()),
     'comments', private.comment_count(p.id)) || private.companions(p.id)
-  from public.posts p join public.bottles b on b.owner_id = p.author_id and b.id = p.bottle_id
-  where p.id = post
+  from public.posts p where p.id = post
 $$;
 
 revoke all on function private.cancel_invitations, private.block_invitations, private.receive_bottle, private.copied_look,
   private.invite_taster, private.invitations, private.invitation_count, private.invited_label,
   private.answer_invitation, private.gathering, private.gathering_photo, private.remove_taster, private.leave_gathering,
-  private.companions, public.get_mutuals, public.invite_taster, public.get_invitations, public.answer_invitation,
+  private.companions, private.joint_people, private.can_see_post, private.joint_posts, private.post_bottle, private.joint_file, public.get_mutuals, public.invite_taster, public.get_invitations, public.answer_invitation,
   public.get_gathering, public.remove_taster, public.leave_gathering from public, anon, authenticated;
 grant execute on function private.invite_taster, private.invitations, private.invitation_count, private.invited_label,
   private.answer_invitation, private.gathering, private.gathering_photo, private.remove_taster, private.leave_gathering,
-  private.companions, public.get_mutuals, public.invite_taster, public.get_invitations, public.answer_invitation,
+  private.companions, private.can_see_post, private.joint_posts, private.post_bottle, private.joint_file, public.get_mutuals, public.invite_taster, public.get_invitations, public.answer_invitation,
   public.get_gathering, public.remove_taster, public.leave_gathering to authenticated;

@@ -90,7 +90,7 @@ function InvitationRow({ item }: { item: Invitation }) {
     <Avatar person={person} size={44} />
     <div>
       <p><a href={personHref(person.handle)}><strong>@{person.handle}</strong></a> et convida a compartir <strong>{bottleName(bottle)}</strong></p>
-      <small>Si acceptes, l’ampolla es desarà al teu Celler. El teu àlies pot aparèixer a les publicacions del grup.</small>
+      <small>Si acceptes, l’ampolla es desarà al teu Celler. Si @{person.handle} publica el record, també sortirà al teu perfil.</small>
       <div className="actions">
         <button type="button" className="button primary" disabled={busy} onClick={() => void answer(true)}>Accepta</button>
         <button type="button" className="button secondary" disabled={busy} onClick={() => void answer(false)}>Rebutja</button>

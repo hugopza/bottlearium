@@ -53,6 +53,8 @@ export const PostCard = memo(function PostCard({ post, full, onGone, onComments,
   const href = `#/publicacio/${encodeURIComponent(post.id)}`;
   const about = [product.origin, post.rating && `★ ${formatRating(post.rating)}`].filter(Boolean).join(' · ');
   const Heading = full ? 'h1' : 'h2';
+  const companions = post.companions ?? [], joint = post.joint ? companions : [];
+  const when = <small><time dateTime={post.publishedAt}>{timeAgo(post.publishedAt)}</time>{post.location && ` · ${post.location}`}</small>;
 
   const like = (liked: boolean) => (value: Post) => ({ liked, likes: value.likes + Number(liked) - Number(value.liked) });
   async function toggleLike() {
@@ -93,11 +95,14 @@ export const PostCard = memo(function PostCard({ post, full, onGone, onComments,
   return <article className={`post ${post.photos.length ? '' : 'no-photo'}`}>
     <header className="post-author">
       {full && <BackLink href="#/inici" />}
-      <a href={personHref(post.author.handle)}>
+      {joint.length > 0 ? <div className="joint">
+        <span className="pair" aria-hidden="true"><Avatar person={post.author} size={30} /><Avatar person={joint[0]} size={30} /></span>
+        <span><strong><a href={personHref(post.author.handle)}>{post.author.name}</a> i {joint.length > 1 ? `${joint.length} més`
+          : <a href={personHref(joint[0].handle)}>{joint[0].name}</a>}</strong>{when}</span>
+      </div> : <a href={personHref(post.author.handle)}>
         <Avatar person={post.author} size={36} />
-        <span><strong>{post.author.name}</strong>
-          <small><time dateTime={post.publishedAt}>{timeAgo(post.publishedAt)}</time>{post.location && ` · ${post.location}`}</small></span>
-      </a>
+        <span><strong>{post.author.name}</strong>{when}</span>
+      </a>}
       <ExampleTag person={post.author} />
       {own ? <MoreMenu label="Opcions de la publicació" items={[
         { label: 'Edita', onSelect: () => { location.hash = `#/record/${own.memoryId}/edita`; } },
@@ -113,7 +118,7 @@ export const PostCard = memo(function PostCard({ post, full, onGone, onComments,
     </div>
     <div className="post-copy">
       <Heading>{full ? title : <a href={href}>{title}</a>}</Heading>
-      {post.companions && post.companions.length > 0 && <p className="companions muted">amb {post.companions.map(({ id, handle }, index) =>
+      {companions.length > 0 && joint.length !== 1 && <p className="companions muted">amb {companions.map(({ id, handle }, index) =>
         <span key={id}>{index > 0 && ', '}<a href={personHref(handle)}>@{handle}</a></span>)}</p>}
       {post.comment && <p className="comment">{post.comment}</p>}
       <p className="post-wine">{post.title && <a href={bottleHref}>{name}</a>}

@@ -28,6 +28,8 @@ export type Post = {
   id: string;
   author: PersonRef;
   companions?: PersonRef[];
+  /** One post of them all: it is also on the profiles of the companions. */
+  joint?: boolean;
   bottle: BottleView;
   title: string;
   comment: string;

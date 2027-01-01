@@ -58,6 +58,7 @@ type PersonRow = RefRow & {
 };
 type PostRow = {
   companions?: RefRow[];
+  joint?: boolean;
   id: string; author: RefRow; bottle: BottleRow; title: string; comment: string; location: string | null; date: string;
   /** The place in parts. Without `exact`, `lat` and `lon` unless the author shares exactly where. */
   region: string | null; exact: string | null; lat: number | null; lon: number | null;
@@ -258,7 +259,7 @@ export function createServer(client: SupabaseClient, me: string, shrink = shrink
       id: row.id, author: toRef(row.author, link), bottle: await toView(row.bottle, row.author.id), title: row.title, comment: row.comment,
       location: row.location ?? undefined, where: toPlace(row), date: row.date, publishedAt: row.publishedAt, rating: row.rating ?? undefined,
       photos: row.photoIds.flatMap((id) => link(filePath(row.author.id, id)) ?? []),
-      companions: row.companions?.map((row) => toRef(row, link)),
+      companions: row.companions?.map((row) => toRef(row, link)), joint: row.joint,
       likes: row.likes, liked: row.liked, saved: row.saved, comments: row.comments,
     })));
   }

@@ -100,7 +100,7 @@ export function Tasters({ memory, selected, onChange }: Selection & { memory?: s
         {open && (!group || group.host) && ids.size < 10 && <Mutuals selected={selected} onChange={onChange} known={ids} />}
       </>}
     </details>
-    {(count > 0 || group) && <small>Els participants veuran les teves fotos, el comentari i la valoració. Si publiques el lloc, també el veuran.</small>}
+    {(count > 0 || group) && <small>Els participants veuran les teves fotos, el comentari i la valoració. Si ho publiques, també sortirà al seu perfil i ho veuran els seus tastadors.</small>}
   </div>;
 }
 
