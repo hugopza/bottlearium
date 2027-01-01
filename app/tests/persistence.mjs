@@ -3,6 +3,7 @@ import { cleanPhoto } from '../src/photos.ts';
 import { createElement, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryForm } from '../src/forms.tsx';
+import { SessionContext } from '../src/social/context.ts';
 
 const name = `bottlearium-test-${crypto.randomUUID()}`;
 const legacyName = `${name}-legacy`;
@@ -217,7 +218,7 @@ try {
   }
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   try {
-    await act(() => root.render(createElement(MemoryForm, { view: first, existing, store, refresh })));
+    await act(() => root.render(createElement(SessionContext, { value: {} }, createElement(MemoryForm, { view: first, existing, store, refresh }))));
     await act(async () => {
       rootElement.querySelector('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       await attempted.promise;
@@ -319,7 +320,13 @@ try {
     assert(await backOf() === 'undefined/undefined/flat-front', 'The label of an earlier back photo was added');
     await labelled.setBackLabel((await read()).bottle);
     assert(await backOf() === 'undefined/b2/flat-front', 'A back that cannot be read would be tried for ever');
+    await labelled.forgetBackRead(['other']);
+    assert(await backOf() === 'undefined/b2/flat-front', 'The back of another bottle was forgotten');
+    await labelled.forgetBackRead();
+    assert(await backOf() === 'undefined/undefined/flat-front', 'A back without a label would not be looked at again');
     await labelled.setBackLabel((await read()).bottle, behind);
+    await labelled.forgetBackRead();
+    assert(await backOf() === 'flat-back/b2/flat-front', 'A label behind that was found was forgotten');
     await labelled.saveScan(scan('fourth', { labels: { back: picture('b3') } }), note('labels-four'), null);
     assert(await backOf() === 'flat-back/b2/flat-front', 'A repeated scan lost the label behind');
     await put({ labels: { front: picture('edited') } });
