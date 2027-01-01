@@ -23,8 +23,14 @@ function tree(c, x, y, r) { p(c, x, y, x, y - r); for (let i = 0; i < 26; i++) {
 // A label may come from somebody else, and a tiny file can open into gigabytes and close the page. Every label is a small JPEG: nothing else is opened.
 const MOST = 2048
 export async function openLabel(blob, options) {
-  if (!isLabel(new DataView(await blob.arrayBuffer()))) throw new Error('not a label')
-  return createImageBitmap(blob, options)
+  // A phone short of memory may refuse at first a picture that it opens a moment later.
+  for (const pause of [250, 1000, 0]) {
+    try {
+      if (!isLabel(new DataView(await blob.arrayBuffer()))) break
+      return await createImageBitmap(blob, options)
+    } catch (e) { if (!pause) throw e; await new Promise(go => setTimeout(go, pause)) }
+  }
+  throw new Error('not a label')
 }
 export function isLabel(bytes) {
   if (bytes.byteLength < 4 || bytes.getUint16(0) !== 0xffd8) return false

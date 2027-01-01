@@ -203,6 +203,21 @@ async function findPair(store: CollectionStore, onReady: () => Promise<void>) {
   return true;
 }
 
+const FRESH = 'bottlearium-looks-2', BEFORE = '2027-01-02';
+/** Once on each device: bottles from when outlines and corks were read worse. A reading that finds less than before is left out. */
+async function readAfresh(store: CollectionStore, onReady: () => Promise<void>) {
+  let done: string[];
+  try { done = JSON.parse(localStorage.getItem(FRESH) ?? '[]'); } catch { return false; }
+  const one = (await store.snapshot()).bottles.map(({ bottle }) => bottle).find(({ id, addedAt, photo, appearance }) => addedAt < BEFORE && photo && appearance && !done.includes(id));
+  if (!one) return false;
+  const photos = { front: one.labels?.front, whole: one.photo }, key = `fresh-${keyOf(photos)}`, had = one.appearance!;
+  const look = (await patiently(key, () => lookOf(photos)))?.value;
+  forgetCount(key);
+  if (look?.profile && (look.label || !had.label)) { await store.setAppearance(one, had.backLabel ? { ...look, backLabel: had.backLabel } : look); await onReady(); }
+  localStorage.setItem(FRESH, JSON.stringify([...done, one.id]));
+  return true;
+}
+
 let filling = false;
 
 /** Reads the saved bottles that still lack their look, one by one, and tells when each is ready. Labels behind come last. */
@@ -215,7 +230,7 @@ export async function fillLooks(store: CollectionStore, onReady: () => Promise<v
       const { bottles } = await store.snapshot(), plain = bottles.find(isBeingRead)?.bottle;
       const next = plain ?? bottles.find(lacksBack)?.bottle;
       if (!next) {
-        if (await findPair(store, onReady)) continue;
+        if (await readAfresh(store, onReady) || await findPair(store, onReady)) continue;
         return;
       }
       const photos = { front: next.labels?.front, whole: next.photo }, back = next.labels?.back;

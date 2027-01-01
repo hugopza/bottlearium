@@ -104,12 +104,14 @@ function bottleView(row: OwnBottle, current?: BottleView): BottleView {
     const place = row.appearance?.[side], label = current?.bottle.appearance?.[side];
     return place && label?.id === place.id ? { [side]: { ...place, blob: label.blob } } : {};
   });
+  // The foil is only here: it goes on while the rest of the top is the same.
+  const had = current?.bottle.appearance, top = had?.neck && cleanAppearance(had), neck = top && top.capsule === look.capsule && top.capsuleFrom === look.capsuleFrom ? { neck: had!.neck } : {};
   return {
     product: { id: productId, name: row.name, producer: row.producer ?? undefined, category: row.category ?? undefined, origin: row.origin ?? undefined },
     edition: { id: editionId, productId, name: row.edition ?? undefined, vintage: row.vintage ?? undefined },
     variant: { id: variantId, editionId, geometryId: geometry?.id, volume: row.volume ?? undefined, abv: row.abv ?? undefined },
     bottle: { addedAt: `${row.added_on}T12:00:00.000Z`, ...current?.bottle, id: row.id, variantId,
-      appearance: row.appearance ? Object.assign(look, ...labels) as Appearance : undefined,
+      appearance: row.appearance ? Object.assign(look, neck, ...labels) as Appearance : undefined,
       labelComing: row.appearance?.label && !('label' in labels[0]) ? true : undefined },
     geometry,
   };
