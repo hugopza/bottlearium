@@ -94,17 +94,26 @@ function centre({ x, y, dx, dy }: Axis, rows: Row[]): [Axis, Row[]] {
 }
 
 /** Axis, perspective and widths from the two sides of the bottle, in pixels of the photo. */
-function measure(axis: Axis, rows: Row[], photo: { width: number; height: number }, pixel: number): Silhouette | undefined {
+function measure(axis: Axis, rows: Row[], photo: { width: number; height: number }, pixel: number, ball = false): Silhouette | undefined {
   const length = rows.length, step = rows[1].t - rows[0].t;
   // A hand only ever adds width, and rarely the same on both sides.
   const half = rows.map(({ left, right }) => Math.min(left, right));
   const wide = quantile(half.slice(length * 0.35 | 0), 0.6);
   const body = rows.map(({ t }, i) => ({ t, h: half[i], i }))
     .filter(({ h, i }) => h > wide * 0.88 && h < wide * 1.15 && i > length * 0.2 && i < length * 0.97);
-  if (body.length < length * 0.2) return;
-  const [a, b] = robustLine(body.map(({ t }) => t), body.map(({ h }) => h), wide * 0.012);
+  const margin = 0.005 * photo.height;
+  const inside = (t: number) => {
+    const x = axis.x + axis.dx * t, y = axis.y + axis.dy * t;
+    return x > margin && y > margin && x < photo.width - margin && y < photo.height - margin;
+  };
+  const seen = { top: inside(rows[0].t), base: inside(rows[length - 1].t) };
+  // A round body has no straight part: whole and alike on both sides, its width says it all, and nothing tells the perspective.
+  const round = ball || body.length < length * 0.25;
+  if (round && !(seen.top && seen.base && quantile(rows.map(({ left, right }) => Math.abs(left - right) / (left + right)), 0.9) < 0.06)) return;
+  const [a, b] = round ? [quantile(half, 0.97), 0] : robustLine(body.map(({ t }) => t), body.map(({ h }) => h), wide * 0.012);
   // The slope of the short straight part, drawn out over the whole bottle, tends to say too much: bottles of one mould agree best at 0.7.
-  const most = 0.35 / (length * step), taper = clamp(0.7 * b / a, -most, most);
+  // Nobody holds the phone that near to a whole bottle: with more, it is the bottle that narrows.
+  const most = Math.min(0.35 / (length * step), seen.top && seen.base ? 0.035 / a : Infinity), taper = clamp(0.7 * b / a, -most, most);
   const frame: Frame = { ...axis, radius: a, taper, top: 0, base: 0 };
   frame.top = toAxis(frame, rows[0].t);
   frame.base = toAxis(frame, rows[length - 1].t + step);
@@ -118,16 +127,12 @@ function measure(axis: Axis, rows: Row[], photo: { width: number; height: number
     uneven[i] = Math.max(rows[row].uneven ?? 0, Math.abs(rows[row].left - rows[row].right) / 2 / half[row]);
   }
   let start = 0, end = count - 1;
-  while (start < count && !widths.subarray(start, start + 25).every((width) => width > 0.94)) start++;
-  while (end > start && widths[end] <= 0.94) end--;
-  if (end - start < 40) return;
-  const margin = 0.005 * photo.height;
-  const inside = (t: number) => {
-    const x = axis.x + axis.dx * t, y = axis.y + axis.dy * t;
-    return x > margin && y > margin && x < photo.width - margin && y < photo.height - margin;
-  };
+  const full = round ? 0.9 : 0.94, run = round ? 10 : 25;
+  while (start < count && !widths.subarray(start, start + run).every((width) => width > full)) start++;
+  while (end > start && widths[end] <= full) end--;
+  if (end - start < (round ? 15 : 40)) return round ? undefined : measure(axis, rows, photo, pixel, true);
   return {
-    frame, widths, uneven, corner: 5 * pixel / a, step: STEP, seen: { top: inside(rows[0].t), base: inside(rows[length - 1].t) },
+    frame, widths, uneven, corner: 5 * pixel / a, step: STEP, seen,
     body: [frame.top + start * STEP, frame.top + end * STEP],
   };
 }
@@ -285,14 +290,14 @@ function bridge(values: number[], good: boolean[]) {
 export function outline({ widths, uneven, corner, step, seen }: Silhouette, hang = 0): [number, number][] | undefined {
   const count = widths.length - Math.round(hang / step), height = count * step;
   // A base that barely touches the edge of the photo hides nothing.
-  if (!seen.top || (!seen.base && height < 8.5) || height < 2.9 || height > 13) return;
+  if (!seen.top || (!seen.base && height < 8.5) || height < 1.9 || height > 13) return;
   const steady: number[] = [];
   for (let i = 0; i < count; i++) {
     const near: number[] = [];
     for (let j = -2; j <= 2; j++) near.push(widths[clamp(i + j, 2, count - 1)]);
     steady.push(quantile(near, 0.5));
   }
-  const shoulder = steady.findIndex((value, i) => value > 0.965 && steady.slice(i, i + 20).every((next) => next > 0.94));
+  const shoulder = steady.findIndex((value, i) => value > 0.965 && steady.slice(i, i + 10).every((next) => next > 0.94));
   if (shoulder < 0 || shoulder > count * 0.75) return;
   // Seen a little from above, and by the mask, every flat top is a dome. Only a stopper much wider than what is under it may really be round.
   const first = Math.round(0.4 / step), cap = Math.max(...steady.slice(0, first + 1)), deep = Math.round(cap / step);
@@ -311,7 +316,7 @@ export function outline({ widths, uneven, corner, step, seen }: Silhouette, hang
   const [a, b] = rows.length > 20 ? robustLine(rows, rows.map((i) => calm[i]), 0.01) : [1, 0];
   const bent = Math.max(0, ...calm.map((value, i) => Math.abs(value - a - b * i)));
   const steep = Math.max(0, ...calm.slice(0, -Math.round(0.6 / step)).map((value, i) => i < 10 ? 0 : Math.abs(value - calm[i - 10]) / 10 / step));
-  const share = rows.length / known.length, shaped = bent > 0.055 && (share > 0.98 ? steep < 0.4 : share > 0.7 && steep < 0.2);
+  const share = rows.length / known.length, shaped = bent > 0.055 && (share > 0.98 ? steep < 0.8 : share > 0.9 && height < 5.5 ? steep < 0.3 : share > 0.7 && steep < 0.2);
   if (!shaped && body.filter((value) => Math.abs(value - 1) < 0.05).length < body.length * 0.6) return;
 
   let level = shoulder;

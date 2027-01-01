@@ -346,3 +346,10 @@ test('the foil of a sparkling wine is read down to its edge, and only where it i
   near(at(image, 0.5, 0.4), FOIL, 40); near([1, 3, 5].map((i) => parseInt(foil.colours.at(-1)[1].slice(i, i + 2), 16)), FOIL, 40);
   assert.ok(!draw(false)?.foil, 'There is no foil on bare glass');
 });
+
+test('a round or narrowing body keeps its shape', () => {
+  const round = (t) => t < 0.3 ? 28 + 20 * ramp(t, 0.22, 0.3) : 60 + 130 * Math.sqrt(Math.max(0, 1 - ((t - 0.68) / 0.39) ** 2)), low = (t) => t < 0.3 ? 28 + 50 * ramp(t, 0.2, 0.3) : round(t);
+  const cone = (t) => 30 + 100 * ramp(t, 0.15, 0.3) - 40 * ramp(t, 0.35, 1);
+  for (const shape of [low, cone]) assert.ok(shaped(shape), 'It was given up');
+  const profile = shaped(cone); assert.ok(radiusOf(profile, 0.1) < 0.85 * Math.max(...profile.map(([, r]) => r)), 'The base is narrower');
+});

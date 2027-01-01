@@ -38,7 +38,7 @@ export function fitted(f, profile, kept = false) {
   }
   const median = (from, to) => { const s = raw.slice(Math.round(from * N), Math.round(to * N) + 1).sort((a, b) => a - b); return s[s.length >> 1] }
   const body = median(.12, .4), neck = median(.84, .94)
-  if (!(body > .07 && body < .36 && neck > .02 && neck < body * .8)) return f
+  if (!(body > .07 && body < .55 && neck > .02 && neck < body * .8)) return f
   // Hand tremor and pixels out, and nothing else: what nearly is a straight line becomes one, and every other curve stays.
   const smooth = (list, n) => { for (; n--;) list = list.map((r, i) => i && i < N ? (list[i - 1] + 2 * r + list[i + 1]) / 4 : r); return list }
   const calm = (r, to) => { const d = Math.abs(r / to - 1), t = Math.min(1, Math.max(0, (d - .01) / .015)); return to + (r - to) * t * t * (3 - 2 * t) }
