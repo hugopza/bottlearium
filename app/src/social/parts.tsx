@@ -46,7 +46,7 @@ export function ExampleTag({ person }: { person: PersonRef }) {
   return person.example ? <span className="example-tag">Exemple</span> : null;
 }
 
-export type SheetItem = { label: string; danger?: boolean; onSelect: () => void };
+export type SheetItem = { label: string; danger?: boolean; /** Within the touch itself, which Safari asks for to open the gallery. */ atOnce?: boolean; onSelect: () => void };
 
 /** Actions that come up from the bottom of the screen. */
 export function Sheet({ title, items, onClose }: { title?: string; items: SheetItem[]; onClose: () => void }) {
@@ -66,8 +66,8 @@ export function Sheet({ title, items, onClose }: { title?: string; items: SheetI
     onClick={(event) => { if (event.target === dialog.current) dialog.current?.close(); }}>
     <div className="sheet-group">
       {title && <p>{title}</p>}
-      {items.map(({ label, danger, onSelect }) => <button key={label} type="button" className={danger ? 'sheet-danger' : undefined}
-        onClick={() => { selected.current = onSelect; dialog.current?.close(); }}>{label}</button>)}
+      {items.map(({ label, danger, atOnce, onSelect }) => <button key={label} type="button" className={danger ? 'sheet-danger' : undefined}
+        onClick={() => { if (!atOnce) selected.current = onSelect; dialog.current?.close(); if (atOnce) onSelect(); }}>{label}</button>)}
     </div>
     <button ref={cancel} type="button" className="sheet-group sheet-cancel" onClick={() => dialog.current?.close()}>Cancel·la</button>
   </dialog>;

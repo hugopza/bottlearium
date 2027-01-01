@@ -34,7 +34,7 @@ export function EditScanStrip({ photos, disabled, onCamera, onFile, onRemove }: 
     }} />
     {open && <Sheet title={scanTitles[open].full} onClose={() => setOpen(undefined)} items={[
       { label: 'Càmera', onSelect: () => onCamera(open) },
-      { label: 'Galeria', onSelect: () => { target.current = open; input.current?.click(); } },
+      { label: 'Galeria', atOnce: true, onSelect: () => { target.current = open; input.current?.click(); } },
       ...(photos[open] ? [{ label: 'Treu la foto', danger: true, onSelect: () => onRemove(open) }] : []),
     ]} />}
   </>;
