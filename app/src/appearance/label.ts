@@ -449,8 +449,8 @@ export function wholeSides(label: Pixels) {
 }
 
 /** A label photographed in the dark would only be a black patch. */
-export const tooDark = ({ data }: Pixels) => {
+export const tooDark = ({ data }: Pixels, least = 140) => {
   const lights: number[] = [];
   for (let p = 0; p < data.length; p += 68) lights.push(luma(data[p], data[p + 1], data[p + 2]));
-  return quantile(lights, 0.995) < 140;
+  return quantile(lights, 0.995) < least;
 };

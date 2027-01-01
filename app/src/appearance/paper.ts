@@ -99,7 +99,7 @@ export function findPaper(strip: Strip, seen: [number, number], bend: Bend): Ban
   if (apart < 22) return [];
   // Against the brightest around: part of the paper may be in the shade.
   const around = spread(spread(closed, 20, 1, columns, columns, count, Math.max), 20, columns, 1, count, columns, Math.max);
-  const isPaper = (p: number) => closed[p] > Math.min(at, 0.5 * around[p]) && closed[p] > at * 0.5;
+  const isPaper = (p: number) => closed[p] > Math.min(at, 0.4 * around[p]) && closed[p] > at * 0.5;
   const covered = (y: number, from = 0, to = columns - 1) => { let many = 0; for (let i = from; i <= to; i++) if (isPaper(y * columns + i)) many++; return many / (to - from + 1); };
   const on = Array.from({ length: count }, (_, y) => covered(y, 8, columns - 9) > 0.42);
   const written = (y: number) => {
@@ -184,7 +184,7 @@ export function findPrint(strip: Strip, seen: [number, number], bend: Bend): Lab
   let best: number[] = [], run: number[] = [];
   for (const y of rows) { if (run.length && y - run.at(-1)! > 14) run = []; run.push(y); if (run.length > best.length) best = run; }
   if (best.length < 12 || best.length < (best.at(-1)! - best[0]) * 0.25) return;
-  const places = best.flatMap((y) => found[y]), left = clamp(quantile(places, 0.02) - 3, 0, columns - 1), right = clamp(quantile(places, 0.98) + 5, 0, columns - 1);
+  const places = best.flatMap((y) => found[y]), left = clamp(quantile(places, 0.004) - 4, 0, columns - 1), right = clamp(quantile(places, 0.996) + 6, 0, columns - 1);
   if (right - left < columns * 0.25) return;
   const height = (y: number) => bend(seen[0] + clamp(y, 0, count) * ROW), side = (i: number) => ({ u: columnAt(Math.round(i)), lean: 0, open: i < 2 || i > columns - 3 });
   return { top: height(best[0] - 3), bottom: height(best.at(-1)! + 4), left: side(left), right: side(right), score: 0, paper: [0, 0, 0] };

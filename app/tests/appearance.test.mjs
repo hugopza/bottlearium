@@ -195,16 +195,18 @@ test('no label behind is made up', async () => {
     const { photo, mask } = photograph({ ...views, ...other });
     assert.equal((await analyseBack(photo, async () => mask, seen)).label, undefined, JSON.stringify(other)); // The last one is the front again.
   }
-  const { photo, mask } = photograph({ ...views, turned: true });
-  assert.equal((await analyseBack(photo, async () => ({ ...mask, data: new Float32Array(mask.data.length) }), seen)).label, undefined);
+  const lost = ({ photo, mask }) => analyseBack(photo, async () => ({ ...mask, data: new Float32Array(mask.data.length) }), seen);
+  assert.equal((await lost(photograph({ ...views, label: false }))).label, undefined);
+  assert.ok((await lost(photograph({ ...views, turned: true }))).label, 'What is in the guide is shown even if the bottle is not found');
 });
 
 test('a box printed inside the label behind is not the label', async () => {
-  const { photo, mask } = photograph({ scale: 3, left: 190, top: 315, width: 660, height: 810, turned: true });
-  const { data, width } = photo;
-  // Lines of small print right above it.
-  for (let y = 10; y < 55; y++) for (let x = 0; x < width; x++) if (mask.data[y * width + x] && y % 12 < 8 && x % 14 < 6) data.set(PAPER, (y * width + x) * 4);
-  assert.equal((await analyseBack(photo, async () => mask)).label, undefined);
+  const view = { scale: 3, left: 190, top: 315, width: 660, height: 810 }, { photo, mask } = photograph({ ...view, turned: true }), { data, width } = photo;
+  // A line from side to side, as the boxes of a bar code have.
+  const line = Math.round((LABEL.top + 70 - view.top) * view.scale);
+  for (let y = line; y < line + 7; y++) for (let x = 0; x < width; x++) if (data[(y * width + x) * 4] > 200) data.set(INK, (y * width + x) * 4);
+  const { label } = await analyseBack(photo, async () => mask);
+  share(label.top - label.bottom, (LABEL.bottom - LABEL.top) / 80 / 8.2, 0.02);
 });
 
 /** Paints a second label on the straight bottle of `photograph`: dark on its left, as the seals of a denomination are. */
@@ -247,4 +249,29 @@ test('a second label behind is not made up', async () => {
     const { label } = await analyseBack(back.photo, async () => back.mask);
     assert.ok(!label?.outline, JSON.stringify(options));
   }
+});
+
+test('a label behind is taken from as near as the camera asks for, without the one cut off below', async () => {
+  const view = { scale: 4, left: 200, top: 325, width: 800, height: 1040 }, from = LABEL.bottom + 14;
+  const back = photograph({ ...view, turned: true });
+  addSeal(back, view, from, from + 45);
+  const { label, image } = await analyseBack(back.photo, async () => back.mask);
+  assert.ok(!label.outline);
+  share(image.height / image.width, (LABEL.bottom - LABEL.top) / (2 * LABEL.half * BOTTLE.radius), 0.08);
+  near(at(image, 0.73, 0.38), [170, 60, 40]);
+});
+
+test('half of a label behind may be in the shade', async () => {
+  const view = { scale: 3, left: 190, top: 315, width: 660, height: 810 }, { photo, mask } = photograph({ ...view, turned: true });
+  for (let p = Math.round(photo.height * 0.55) * photo.width * 4; p < photo.data.length; p++) if (p % 4 < 3) photo.data[p] *= 0.45;
+  const { label } = await analyseBack(photo, async () => mask);
+  share(label.top - label.bottom, (LABEL.bottom - LABEL.top) / 80 / 8.2, 0.05);
+});
+
+test('what is printed right on the glass behind is shown as it is', async () => {
+  const view = { scale: 3, left: 190, top: 315, width: 660, height: 810 }, { photo, mask } = photograph({ ...view, label: false }), { data, width } = photo;
+  for (let y = 200; y < 560; y++) for (let x = 200; x < 460; x++) if (y % 24 < 12 && x % 16 < 7) data.set(PAPER, (y * width + x) * 4);
+  const { label, image } = await analyseBack(photo, async () => mask);
+  share(image.height / image.width, 360 / 290, 0.35);
+  assert.ok(label.top - label.bottom > 0.1 && !label.outline);
 });
