@@ -141,3 +141,10 @@ test('the relief of the foil closes around the neck and stays thin', () => {
   for (let d = .001; d < .14; d += .003) close(reliefAt(0, d), reliefAt(1, d), 1e-9)
   const { data, width, height } = relief(); assert.equal(data.length, width * height * 4); assert.ok(Math.max(...Array.from({ length: 200 }, (_, i) => reliefAt(i * .137, i * .0006))) < .0025)
 })
+
+test('a sparkling wine seen from a bad angle gets the usual shape, upright, with the colours it has', () => {
+  const draw = p => look({ ...bottle({ profile: p, capsule: '#c9a24a', capsuleFrom: .6, glass: '#1c2a14' }), category: 'sparkling' })
+  const squat = CORKED.map(([h, r]) => [h, r * 1.5]), held = CORKED.map(([h, r]) => [h, h === .6 ? .13 : r]), wide = CORKED.map(([h, r]) => [h, h > .65 ? r * 1.5 : r])
+  for (const p of [squat, held, wide]) { const l = draw(p); assert.ok(!l.f.side && l.f.top === 'cork' && l.foil); assert.equal(l.cap, '#c9a24a') }
+  assert.ok(draw(CORKED).f.side)
+})

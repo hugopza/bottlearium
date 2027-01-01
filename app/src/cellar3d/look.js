@@ -1,5 +1,5 @@
 import { topOf } from '../tops.ts'
-import { SHAPES, fitted } from './shapes.js'
+import { SHAPES, fitted, radiusAt } from './shapes.js'
 
 // What a bottle looks like, from its category and name only. soak = light absorbed per metre of drink (r, g, b).
 const WINE = { rack: 'wine', clear: false }, SPIRIT = { rack: 'spirit', clear: true }
@@ -28,8 +28,10 @@ const isColor = v => /^#[0-9a-f]{6}$/i.test(v ?? '')
 
 // A cork under foil only where there can be one: the outline decides, and without one the kind of wine does.
 const sparkles = (b, shape) => b.category ? b.category === 'sparkling' : shape === 'sparkling'
+// These bottles are all alike, because of the pressure: an outline far from that was seen from above, leaning or behind a hand, and the usual one is closer to the truth.
+const likely = ({ side, h, r, neck }, usual) => h / r > 6.3 && h / r < 8.8 && neck / r > .27 && neck / r < .46 && side.every((v, i) => i < 100 || i > 320 || Math.abs(v / r - radiusAt(usual, i / (side.length - 1) * usual.h) / usual.r) < .2)
 function sealed(family, { profile, neck }) {
-  const f = fitted(family, profile); if (!f.side) return { ...f, top: 'cork', cork: true }
+  const read = fitted(family, profile), f = read.side && likely(read, family) ? read : fitted(family); if (!f.side) return { ...f, top: 'cork', cork: true }
   const top = topOf(profile.map(([h, r]) => [1 - h, r]).sort((a, b) => a[0] - b[0]), f.r / f.h)
   return top === 'plain' ? f : { ...fitted(family, profile, true), top: neck?.top < .97 ? 'open' : top }
 }
@@ -54,7 +56,7 @@ export function look(b) {
   const from = real.capsuleFrom * f.h
   f.usual = l.stopper ? f.h - .034 : f.neckAt + (f.h - f.neckAt) * .12; f.capFrom = from > f.shoulder && from < f.h * .97 ? from : f.usual
   if (f.top) {                                                        // the foil of a cork goes far down; an open bottle keeps what is left of it, under a glass mouth
-    const ends = real.neck?.edge?.length > 1 && real.neck.colours?.length ? real.neck : undefined, low = ends ? Math.min(...ends.edge) * f.h - .001 : from, usual = f.h - Math.min(.118, .62 * (f.h - f.shoulder)), cork = f.top === 'cork'
+    const ends = real.neck?.edge?.length > 1 && real.neck.colours?.length && Math.min(...real.neck.edge) * f.h > f.shoulder * 1.1 ? real.neck : undefined, low = ends ? Math.min(...ends.edge) * f.h - .001 : from, usual = f.h - Math.min(.118, .62 * (f.h - f.shoulder)), cork = f.top === 'cork'
     l.bald = !cork && !(ends || !likeGlass(real) && low > f.shoulder * .8 && low < f.h - .03); l.metal = Math.max(.6, shines(ends ? ends.colours[ends.colours.length >> 1][1] : l.cap))   // this foil is always metal
     f.usual = usual; f.capFrom = l.bald ? f.h : ends ? low : low > f.shoulder * .8 && low < f.h - (cork ? .06 : .03) ? low : usual
     if (!l.bald) l.foil = { from: f.capFrom, to: cork ? f.h : ends ? ends.top * f.h : f.h - .026, turn: (h >>> 5) % 97 / 97, neck: ends }

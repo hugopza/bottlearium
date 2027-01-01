@@ -6,7 +6,7 @@ import { isOpening, opened, onOpening } from './turn.js'
 // Pictures of single bottles: asked for by the page, drawn one by one, kept on the device. No drawing code until one must be drawn.
 const VERSION = 4                                                     // raise it when the drawing changes
 const SPARKLING = 1                                                   // the same, for sparkling wines
-const MEASURED = 1                                                    // the same, for bottles read from a photo only: the examples keep their files
+const MEASURED = 2                                                    // the same, for bottles read from a photo only: the examples keep their files
 const KEEP = 12e6, IDLE = 1500, LINKS = 200                           // bytes on disk; ms before the renderer closes; pictures at hand
 export const TILT = .05, EDGE = .001
 
