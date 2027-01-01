@@ -1,6 +1,8 @@
+import { Connection } from './database.ts';
 import { exampleBottles, exampleMemories, isExampleBottle } from './examples.ts';
 import { bottleIdentityKey, bottleMatch, projectMemory } from './model.ts';
-import type { Appearance, Bottle, BottleView, Edition, GeometryFamily, LabelPicture, Memory, MemoryEntry, Product, Publication, Sharing, Variant } from './model.ts';
+import type { Appearance, Bottle, BottleView, Edition, GeometryFamily, LabelPicture, Memory, MemoryEntry, Photo, Product, Publication, Sharing, Variant } from './model.ts';
+import { samePoint } from './place/place.ts';
 
 const catalog = ['geometries', 'products', 'editions', 'variants', 'bottles'];
 const stores = [...catalog, 'memories', 'publications'];
@@ -29,6 +31,20 @@ export function withBack(bottle: Bottle, source: Bottle = bottle): Bottle {
   const own = back === source.labels?.back?.id && (!source.backRead || source.backRead === back);
   const backLabel = own ? source.appearance?.backLabel : undefined;
   return { ...bottle, backRead: own ? source.backRead : undefined, appearance: bottle.appearance && (backLabel ? { ...look, backLabel } : look) };
+}
+
+/** What was already saved, as it is there: a picture held by a form for a while may no longer be readable on iOS. */
+const saved = <T extends Photo>(given?: T, ...had: (Photo | undefined)[]): T | undefined => {
+  const same = given && had.find((photo) => photo?.id === given.id);
+  return same ? { ...given, blob: same.blob } : given;
+};
+function withSaved(bottle: Bottle, had?: Bottle): Bottle {
+  if (!had) return bottle;
+  const { labels, appearance } = bottle;
+  return { ...bottle, photo: saved(bottle.photo, had.photo),
+    labels: labels && { ...labels, front: saved(labels.front, had.labels?.front), back: saved(labels.back, had.labels?.back) },
+    appearance: appearance && { ...appearance, ...(appearance.label && { label: saved(appearance.label, had.appearance?.label) }),
+      ...(appearance.backLabel && { backLabel: saved(appearance.backLabel, had.appearance?.backLabel) }) } };
 }
 
 /** Which of the two gives the label behind when a bottle is completed with another. */
@@ -134,14 +150,13 @@ export async function openCollection(name = 'bottlearium', examples = true): Pro
     for (const memory of exampleMemories) transaction.objectStore('memories').put(memory);
   };
   const database = await request(opening);
-  database.onversionchange = () => database.close();
-  return new CollectionStore(database);
+  return new CollectionStore(new Connection(database));
 }
 
 export class CollectionStore {
-  private database: IDBDatabase;
+  private database: Connection;
 
-  constructor(database: IDBDatabase) {
+  constructor(database: Connection) {
     this.database = database;
   }
 
@@ -149,20 +164,8 @@ export class CollectionStore {
     this.database.close();
   }
 
-  private async transact<T>(names: string[], mode: IDBTransactionMode, work: (transaction: IDBTransaction) => T | Promise<T>) {
-    const transaction = this.database.transaction(names, mode);
-    const done = new Promise<void>((resolve, reject) => {
-      transaction.oncomplete = () => resolve();
-      transaction.onabort = () => reject(transaction.error ?? new Error('Transaction aborted'));
-    });
-    try {
-      const [result] = await Promise.all([work(transaction), done]);
-      return result;
-    } catch (error) {
-      try { transaction.abort(); } catch { /* The transaction already ended. */ }
-      await done.catch(() => {});
-      throw error;
-    }
+  private transact<T>(names: string[], mode: IDBTransactionMode, work: (transaction: IDBTransaction) => T | Promise<T>) {
+    return this.database.transact(names, mode, work);
   }
 
   snapshot(): Promise<Collection> {
@@ -183,7 +186,7 @@ export class CollectionStore {
       const stored = bottles.find(({ bottle }) => bottle.id === view.bottle.id)?.bottle;
       const same = stored && samePictures(stored, view.bottle);
       const appearance = view.bottle.appearance ?? (same ? stored.appearance : undefined);
-      const bottle = { ...view.bottle, appearance };
+      const bottle = withSaved({ ...view.bottle, appearance }, stored);
       writeBottle(transaction, { ...view, bottle: withBack(bottle, same && !bottle.backRead && !bottle.appearance?.backLabel ? stored : bottle) });
     });
   }
@@ -256,7 +259,7 @@ export class CollectionStore {
     return this.transact(['bottles', 'memories', 'publications'], 'readwrite', async (transaction) => {
       const memories = transaction.objectStore('memories');
       const publications = transaction.objectStore('publications');
-      const current: MemoryEntry | undefined = editing ? await request(memories.get(memory.id)) : undefined;
+      const had: MemoryEntry | undefined = await request(memories.get(memory.id)), current = editing ? had : undefined;
       if (editing && !current) throw new MissingEntryError('El record ja no existeix.');
       const bottle = await request(transaction.objectStore('bottles').get(memory.bottleId));
       if (!bottle) throw new Error('Bottle missing');
@@ -269,7 +272,9 @@ export class CollectionStore {
         || precision.indexOf(sharing.precision) < precision.indexOf(publication.sharing.precision))) {
         publications.delete(publication.id);
       }
-      memories.put({ ...memory, pending: sharing ? { token, sharing } : undefined });
+      const photos = memory.photos.map((photo) => saved(photo, ...had?.photos ?? [])!);
+      const place = memory.place?.picture && had?.place?.picture && samePoint(memory.place.point, had.place.point) ? { ...memory.place, picture: had.place.picture } : memory.place;
+      memories.put({ ...memory, photos, place, pending: sharing ? { token, sharing } : undefined });
     });
   }
 

@@ -158,7 +158,8 @@ async function patiently<T>(key: string, read: () => Promise<T>): Promise<{ valu
   } finally { removeEventListener('pagehide', leave); }
 }
 
-const PAIRS = 'bottlearium-back-pairs', looked = new Set<string>();
+const PAIRS = 'bottlearium-back-pairs-2', looked = new Set<string>();
+let pairFailed = false;
 
 /**
  * Once on each device: bottles saved when only one label behind was looked for may have two. What they have stays
@@ -169,14 +170,15 @@ async function findPair(store: CollectionStore, onReady: () => Promise<void>) {
   const one = (await store.snapshot()).bottles.map(({ bottle }) => bottle).find(({ id, labels, backRead, appearance }) =>
     !looked.has(id) && labels?.back && backRead === labels.back.id && (appearance?.backLabel?.outline?.length ?? 0) < 2);
   if (!one) {
-    try { localStorage.setItem(PAIRS, '1'); } catch { /* Looked for again next time. */ }
+    if (!pairFailed) try { localStorage.setItem(PAIRS, '1'); } catch { /* Looked for again next time. */ }
     return false;
   }
   looked.add(one.id);
   const back = one.labels!.back!, key = `pair-${back.id}`, label = (await patiently(key, () => backOf(back, one.appearance)))?.value;
   forgetCount(key);
   if (label && (!one.appearance?.backLabel || (label.outline?.length ?? 0) > 1)) {
-    await store.setBackLabel(one, label);
+    // What could not be saved is looked for again the next time that the app opens.
+    try { await store.setBackLabel(one, label); } catch { pairFailed = true; return true; }
     await onReady();
   }
   return true;

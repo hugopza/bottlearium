@@ -1095,3 +1095,39 @@ test('on another device the bottle waits for its label, instead of being drawn a
   assert.equal(isWaiting(await alfa(b)), false);
   assert.ok((await alfa(b)).bottle.appearance.label.blob);
 });
+
+test('saving goes on after the system cuts the connections with the database', async () => {
+  const account = await d.person('cutoff'), one = await device(account), view = bottle('Abans');
+  await one.store.saveBottle(view);
+  await one.run();
+  one.store.database.database.close();
+  await one.store.saveBottle({ ...view, product: { ...view.product, name: 'Després' } });
+  one.store.database.database.close();
+  assert.deepEqual((await one.store.snapshot()).bottles.filter(({ bottle: { id } }) => own(id)).map(({ product }) => product.name), ['Després']);
+  await one.run();
+  assert.equal(await one.pending(), 0);
+  one.close();
+});
+
+test('a collection closed on purpose does not come back, nor one that was deleted', async () => {
+  const name = uuid(), store = await openCollection(name);
+  store.close();
+  await assert.rejects(store.snapshot());
+  const other = await openCollection(name);
+  other.database.database.close();
+  await new Promise((resolve, reject) => { const removing = indexedDB.deleteDatabase(name); removing.onsuccess = resolve; removing.onerror = reject; });
+  await assert.rejects(other.snapshot());
+  assert.ok(!(await indexedDB.databases()).some((database) => database.name === name));
+});
+
+test('a form that was open saves the pictures as they are stored, not its old hold of them', async () => {
+  const store = await openCollection(uuid()), view = bottle('Foto');
+  view.bottle.photo = image();
+  await store.saveBottle(view);
+  const dead = { ...view, product: { ...view.product, name: 'Canviat' }, bottle: { ...view.bottle, photo: { ...view.bottle.photo, blob: new Blob([]) } } };
+  await store.saveBottle(dead);
+  const saved = (await store.snapshot()).bottles.find(({ bottle: { id } }) => id === view.bottle.id);
+  assert.equal(saved.product.name, 'Canviat');
+  assert.ok(saved.bottle.photo.blob.size > 0);
+  store.close();
+});

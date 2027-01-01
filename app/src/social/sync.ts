@@ -1,3 +1,4 @@
+import { Connection } from '../database.ts';
 import { bottleMatch } from '../model.ts';
 import type { Appearance, Bottle, BottleView, GeometryFamily, Memory, Photo, Place, Sharing } from '../model.ts';
 import { samePoint } from '../place/place.ts';
@@ -52,15 +53,8 @@ function request<T>(operation: IDBRequest<T>): Promise<T> {
     operation.onerror = () => reject(operation.error);
   });
 }
-async function transact<T>(database: IDBDatabase, stores: string[], work: (store: (name: string) => IDBObjectStore) => T | Promise<T>) {
-  const transaction = database.transaction(stores, 'readwrite');
-  const done = new Promise<void>((resolve, reject) => {
-    transaction.oncomplete = () => resolve();
-    transaction.onabort = () => reject(transaction.error ?? new Error('Transaction aborted'));
-  });
-  const [result] = await Promise.all([work((name) => transaction.objectStore(name)), done]);
-  return result;
-}
+const transact = <T>(database: Connection, stores: string[], work: (store: (name: string) => IDBObjectStore) => T | Promise<T>) =>
+  database.transact(stores, 'readwrite', (transaction) => work((name) => transaction.objectStore(name)));
 /** One at a time, also among tabs. */
 function lock(name: string) {
   let last: Promise<unknown> = Promise.resolve();
@@ -155,8 +149,7 @@ export async function openBase(person: string | null, name = person ? `bottleari
     finishPublication: store.finishPublication.bind(store), withdraw: store.withdraw.bind(store),
     deleteMemory: store.deleteMemory.bind(store), deleteBottle: store.deleteBottle.bind(store),
   };
-  const collection = await request(indexedDB.open(name));
-  collection.onversionchange = () => collection.close();
+  const collection = new Connection(await request(indexedDB.open(name)));
   const opening = indexedDB.open(`${name}-sync`, 1);
   opening.onupgradeneeded = () => {
     opening.result.createObjectStore('entries', { keyPath: 'id' });
@@ -165,8 +158,7 @@ export async function openBase(person: string | null, name = person ? `bottleari
     opening.result.createObjectStore('notes', { keyPath: 'id' });
     opening.result.createObjectStore('copies', { keyPath: ['base', 'id'] });
   };
-  const journal = await request(opening);
-  journal.onversionchange = () => journal.close();
+  const journal = new Connection(await request(opening));
   /** Around each local change, so that what is read and what is written belong together. */
   const exclusive = lock(`${name}-write`), alone = lock(`${name}-sync`);
 
