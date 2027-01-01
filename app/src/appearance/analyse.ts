@@ -2,10 +2,11 @@
 import type { Appearance } from '../model.ts';
 import { place, sameLabel, sharpen } from './align.ts';
 import { readColours } from './colours.ts';
-import { luma } from './image.ts';
+import { luma, quantile } from './image.ts';
 import type { Pixels } from './image.ts';
-import { cutsDrawing, evenLight, findLabel, isPrinted, isWritten, straighten, tooDark, trim, unroll, wholeSides } from './label.ts';
+import { cutsDrawing, evenLight, findLabel, isPrinted, isWritten, straighten, tooDark, settleBox, trim, unroll, wholeSides } from './label.ts';
 import type { Curve, LabelBox, Strip } from './label.ts';
+import { findBend, findPaper, findPrint, glassAround } from './paper.ts';
 import { coverOutside, coversSides, cutOutlines, findShape, onLabel, withoutGlass } from './shape.ts';
 import type { Outlines } from './shape.ts';
 import { findSecond, heightByShoulder, joined } from './second.ts';
@@ -164,6 +165,46 @@ function isPanel(photo: Pixels, silhouette: Silhouette, box: LabelBox) {
     ends.bottom.v - ends.top.v > 0.08 && isWritten(unroll(photo, silhouette, { ...box, ...ends }, 300).image));
 }
 
+type Seen = { box: Found['box']; image: Pixels; arc: number; outlines?: Outlines; /** As it is in the photo: paper, or print right on the glass. */ inView?: 'paper' | 'print' };
+
+/** Clean, the main one first; those too dark to be seen are left out. */
+const finished = (labels: Seen[]): Piece[] => labels.flatMap((label) => {
+  const done = label.inView ? asSeen(label.image, label.inView) : finish(label.image, label.outlines, label.box.oval);
+  return done ? [{ ...label, done }] : [];
+});
+
+/** Its edges are not as sure as others: only what is clearly glass goes, and a label seen in little light gets some. */
+function asSeen(image: Pixels, kind: 'paper' | 'print'): Piece['done'] | undefined {
+  if (kind === 'print') return tooDark(image) ? undefined : { image, left: 0, top: 0 };
+  const { left, right, top, bottom } = glassAround(image), width = image.width - left - right, height = image.height - top - bottom;
+  const label: Pixels = { data: new Uint8ClampedArray(width * height * 4), width, height };
+  for (let y = 0; y < height; y++) { const from = ((y + top) * image.width + left) * 4; label.data.set(image.data.subarray(from, from + width * 4), y * width * 4); }
+  evenLight(label);
+  const lights = Array.from({ length: 2000 }, (_, i) => { const p = Math.floor(i / 2000 * width * height) * 4; return luma(label.data[p], label.data[p + 1], label.data[p + 2]); });
+  const gain = Math.min(1.5, 190 / Math.max(1, quantile(lights, 0.8)));
+  if (gain > 1) for (let p = 0; p < label.data.length; p++) if (p % 4 < 3) label.data[p] *= gain;
+  return tooDark(label) ? undefined : { image: label, left, top };
+}
+
+/**
+ * What the photo really shows, when the edges are not clear enough to be sure of them: the paper in view, or else what is
+ * printed right on the glass. Nothing without letters. A label cut off by the photo is left out if another one is whole.
+ */
+function inView(photo: Pixels, longer: Silhouette, strip: Strip, base: number): Seen[] {
+  const { frame } = longer, seen: [number, number] = [toBottle(frame, frame.x, 0), toBottle(frame, frame.x, photo.height - 1)].map((v) => Math.max(frame.top, Math.min(frame.base, v))) as [number, number];
+  const bend = findBend(strip, seen, toBottle(frame, photo.width / 2, photo.height / 2));
+  const size = ({ box }: { box: LabelBox }) => box.bottom.v - box.top.v;
+  const papers = findPaper(strip, seen, bend).map(({ box, cut }) => ({ box: settleBox(strip, box, { top: !cut.top, bottom: !cut.bottom }), cut }))
+    .map((paper) => ({ ...paper, ...unroll(photo, longer, paper.box), inView: 'paper' as const })).filter(({ image }) => isPrinted(image) && isWritten(image)).sort((a, b) => size(b) - size(a));
+  const [main, ...others] = papers;
+  if (main) {
+    const other = others.find(({ cut }) => !cut.top && !cut.bottom);
+    return other ? [main, other] : [main];
+  }
+  const box = findPrint(strip, [seen[0], Math.min(seen[1], base)], bend), print = box && { box, ...unroll(photo, longer, box), inView: 'print' as const };
+  return print && isWritten(print.image) ? [print] : [];
+}
+
 /** What is known of the bottle from the front. */
 export type Front = Pick<Appearance, 'profile'> & { label?: { bottom: number; top: number; width: number }; image?: Pixels };
 
@@ -173,28 +214,29 @@ export type Front = Pick<Appearance, 'profile'> & { label?: { bottom: number; to
  * measured there, and how high it sits by the shoulder. Without a shoulder, it is supposed to be level with the front label.
  */
 export async function analyseBack(photo: Pixels, findBottle: (photo: Pixels) => Promise<Mask>, { profile, label, image }: Front = {}): Promise<Pick<Analysis, 'label' | 'image'>> {
-  const silhouette = findSilhouette(photo, await findBottle(photo));
-  const longer = silhouette && past(photo, silhouette), strip = longer && straighten(photo, longer);
-  let second: { box: LabelBox; image: Pixels; arc: number } | undefined;
-  const found = longer && strip && closeLabel(photo, silhouette, ({ image, box, outlines }) => {
+  const silhouette = findSilhouette(photo, await findBottle(photo)), longer = silhouette && past(photo, silhouette);
+  if (!longer) return {};
+  const strip = straighten(photo, longer);
+  let second: Seen | undefined;
+  const strict = closeLabel(photo, silhouette, ({ image, box, outlines }) => {
     if (!isPrinted(image)) return false;
     const other = outlines ? undefined : findSecond(strip, box, [longer.frame.top, longer.frame.base]), seen = other && unroll(photo, silhouette, other);
     second = seen && isPrinted(seen.image) && isWritten(seen.image) ? { box: other, ...seen } : undefined;
     // Print right above or below is a label of its own when there is glass between them. A pair is taken from further away.
     return Boolean(second) || (inGuide(photo, silhouette, box).fills && !isPanel(photo, silhouette, box));
   });
+  const sure = finished(strict ? [strict, ...(second ? [second] : [])] : []), seen = second || strict?.outlines ? [] : finished(inView(photo, longer, strip, silhouette.frame.base));
+  const size = ([main]: Piece[]) => main ? main.arc ** 2 * main.done.image.width * main.done.image.height / main.image.width ** 2 : 0;
+  // More paper in view than between the sure edges: these left out a part, or another label.
+  const pieces = sure.length && (seen.length < 2 && size(seen) < 1.15 * size(sure)) ? sure : seen.length ? seen : sure, [found] = pieces;
   if (!found) return {};
   // The front photographed twice is not a label behind.
   if (image && label && (sameLabel(image, found.image) || sharpen(image, 2 * Math.asin(Math.min(1, label.width)), photo))) return {};
-  const done = finish(found.image, found.outlines, found.box.oval);
-  if (!done) return {};
-  const other = second && finish(second.image), pieces: Piece[] = [{ ...found, done }];
-  if (second && other) pieces.push({ ...second, done: other });
-  const all = joined(pieces), size = all.arc * all.image.height / all.image.width * all.near;
+  const all = joined(pieces), high = all.arc * all.image.height / all.image.width * all.near;
   // Height of the bottle in body radii: from its outline, or from the front label, whose real proportions are known.
   const radius = Math.max(0, ...(profile ?? []).map(([, r]) => r));
   const measured = radius ? 1 / radius : label && image ? 2 * Math.asin(Math.min(1, label.width)) * image.height / image.width / (label.top - label.bottom) : USUAL.tall;
-  const tall = Math.min(12, Math.max(4, measured)), share = size / tall;
+  const tall = Math.min(12, Math.max(4, measured)), share = high / tall;
   // Between the base and the shoulder, or as high as the front label reaches.
   const ceiling = Math.max(USUAL.top, label?.top ?? 0), floor = Math.min(0.05, label?.bottom ?? 1);
   if (share > ceiling - floor) return {};

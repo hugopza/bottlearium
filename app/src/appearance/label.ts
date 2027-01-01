@@ -76,9 +76,9 @@ const tint = (a: Rgb, b: Rgb) => Math.hypot(...a.map((value, k) => value / (luma
 type Level = Curve & { edge: number; /** Colours below and above the edge. */ inner: Rgb; outer: Rgb };
 
 /** The best edges across the bottle. */
-function levels(strip: Strip, [from, to]: [number, number], reach = 0.6, near?: Curve) {
+function levels(strip: Strip, [from, to]: [number, number], reach = 0.6, near?: Curve, [least, most] = [-4, 4]) {
   const found: Level[] = [], px = 1 / strip.scale, count = 21;
-  const sags = near ? [-4, -3, -2, -1, 0, 1, 2, 3, 4].map((i) => near.sag + i * 0.012) : [-0.2, -0.13, -0.07, 0, 0.07, 0.13, 0.2, 0.27, 0.34, 0.42];
+  const sags = near ? Array.from({ length: most - least + 1 }, (_, i) => near.sag + (least + i) * 0.012) : [-0.2, -0.13, -0.07, 0, 0.07, 0.13, 0.2, 0.27, 0.34, 0.42];
   const slopes = near ? [-3, -2, -1, 0, 1, 2, 3].map((i) => near.slope + i * 0.006) : [-0.08, -0.05, -0.025, 0, 0.025, 0.05, 0.08];
   for (let v = from; v <= to; v += near ? px : 2 * px) {
     let best: Level | undefined;
@@ -186,7 +186,14 @@ export function findLabel(strip: Strip, { body, frame }: Silhouette, expected = 
   for (const box of boxes.sort((a, b) => rank(b) - rank(a)).slice(0, 4)) {
     // Settle the two long edges with the real width and finer steps.
     const reach = clamp(Math.min(-box.left.u, box.right.u) - 0.05, 0.4, 0.95);
-    const [top, bottom] = [box.top, box.bottom].map((curve) => levels(strip, [curve.v - 0.03, curve.v + 0.03], reach, curve)[0]);
+    const settle = (curve: Curve, sag = curve.sag, range?: [number, number]): Level | undefined => levels(strip, [curve.v - 0.03, curve.v + 0.03], reach, { ...curve, sag }, range)[0];
+    let top = settle(box.top), bottom = settle(box.bottom);
+    // Seen from any height, level lines hang more the lower they are. When these do not, the bend of one was taken from the other side.
+    if (top && bottom && bottom.sag < top.sag - 0.06) {
+      const lower = settle(box.bottom, top.sag, [-4, 25]), upper = settle(box.top, bottom.sag, [-25, 4]);
+      if (lower && (!upper || lower.edge + top.edge >= upper.edge + bottom.edge)) bottom = lower;
+      else if (upper) top = upper;
+    }
     if (!top || !bottom || Math.min(top.edge, bottom.edge) < clear(box.paper)) continue;
     if (!crosses(strip, top, box, sure) || !crosses(strip, bottom, box, sure)) continue;
     // Between two colours of paper, a firm line from side to side says that they are two things.
@@ -197,6 +204,17 @@ export function findLabel(strip: Strip, { body, frame }: Silhouette, expected = 
     if (goesOn(strip, box, top, -1) || goesOn(strip, box, bottom, 1)) return;
     return { ...box, top: follow(strip, top, box), bottom: follow(strip, bottom, box) };
   }
+}
+
+/** The edges of a label whose place is roughly known. Where nothing firm is near, they stay as they were. */
+export function settleBox(strip: Strip, box: LabelBox, known: { top: boolean; bottom: boolean }): LabelBox {
+  const reach = clamp(Math.min(-box.left.u, box.right.u) - 0.05, 0.3, 0.9);
+  const edge = (curve: Curve, isKnown: boolean, side: 1 | -1) => {
+    // From glass to lighter paper, and not the other way round: that would be the end of the label next to it.
+    const level = isKnown ? levels(strip, [curve.v - 0.08, curve.v + 0.08], reach, curve, [-7, 7]).find(({ inner, outer }) => side * (luma(...inner) - luma(...outer)) > 0) : undefined;
+    return level && level.edge > 9 ? follow(strip, level, box) : curve;
+  };
+  return { ...box, top: edge(box.top, known.top, 1), bottom: edge(box.bottom, known.bottom, -1) };
 }
 
 /** Whether the paper is still there past its end: then the edge was one of the drawing, and where the label ends is not known. */
