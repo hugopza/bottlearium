@@ -46,7 +46,8 @@ export function suggestCategory({ fields, lines }: Pick<Reading, 'fields' | 'lin
   const amber = Boolean(glass && glass.hue >= 18 && glass.hue < 45 && glass.saturation > 0.5 && glass.brightness > 0.3);
   const sweet = sweetness(lines, { volume: fields.volume?.value, abv: fields.abv?.value, amber });
   if (sweet) return propose('sweet', sweet);
-  if (PINK.test(all) || OTHER.test(all)) return;
+  if (OTHER.test(all)) return;
+  if (PINK.test(all)) return WINE.test(all) && !/blanc de noir/.test(all) ? propose('rose', 0.75) : undefined;
   // The grape of the sweet wines, but dry.
   if (/(^| )(moscat|moscatell?|muscat) (sec|seco|dry)( |$)/.test(all)) return propose('white', 0.85);
 
