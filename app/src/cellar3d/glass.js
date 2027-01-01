@@ -38,6 +38,7 @@ function patch(m, name, reps, studio) {
 export function bottleMaterials(studio = false) {
   const side = studio ? 's' : 'r', see = a => studio ? [['#include <opaque_fragment>', `diffuseColor.a = ${a};\n#include <opaque_fragment>`]] : [], std = o => new THREE.MeshStandardMaterial(o), glassy = (m, name, reps) => patch(m, name, reps, studio)
   return {
+    foil: std({ vertexColors: true, roughness: .34, metalness: .72, envMapIntensity: studio ? 1.25 : 1.1 }),
     dark: glassy(std({ transparent: studio, roughness: studio ? .05 : .2, envMapIntensity: studio ? 1 : 1.1 }), 'dark' + side, [['#include <lights_fragment_end>', `#include <lights_fragment_end>
       ${NV} float wet = 1. - smoothstep( vForm.x - .001, vForm.x, vP.y );
       reflectedLight.indirectDiffuse *= .02;
@@ -97,10 +98,10 @@ export function buildBottles(list, mats, label, segs) {
       const g = P[part], im = new THREE.InstancedMesh(g, part === 'label' ? label : part === 'glass' ? (clear ? mats.clear : mats.dark) : mats[part], own.length)
       own.forEach((b, i) => {
         im.setMatrixAt(i, b.m)
-        if (part === 'cap') im.setColorAt(i, color.set(b.l.cap)); else if (part === 'glass' && !clear) im.setColorAt(i, color.setRGB(...b.l.glass))
+        if (part === 'cap' || part === 'foil') im.setColorAt(i, color.set(b.l.foil?.neck ? '#fff' : b.l.cap)); else if (part === 'glass' && !clear) im.setColorAt(i, color.setRGB(...b.l.glass))
       })
       if (part === 'label') g.setAttribute('cell', inst(own, 1, b => [b.cell]))
-      else {
+      else if (part !== 'foil') {
         g.setAttribute('soak', inst(own, 4, b => part === 'glass' && clear ? [0, 0, 0, f.square > 2 ? f.r : 0] : [...b.l.soak.map(v => v * (b.l.rich ?? 1)), f.square > 2 ? f.r - .001 : 0]))
         g.setAttribute('form', inst(own, 2, b => part === 'cap' ? [stopper ? 0 : 1 + b.l.metal * .9, f.h] : [f.level, f.h]))
       }

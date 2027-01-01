@@ -59,8 +59,8 @@ function read(question: Question, signal?: AbortSignal): Promise<Appearance> {
         late = () => new Error('Timeout');
       } else if ('failed' in data) finish(() => reject(data.failed === 'download' ? new DownloadError() : new Error(data.failed)));
       else finish(() => {
-        const { label, labelBlob, ...rest } = data;
-        resolve({ ...rest, ...(label && labelBlob && { label: { ...label, id: crypto.randomUUID(), blob: labelBlob } }) });
+        const { label, labelBlob, foil, ...rest } = data;
+        resolve({ ...rest, ...(label && labelBlob && { label: { ...label, id: crypto.randomUUID(), blob: labelBlob } }), ...(foil && { neck: { ...foil, id: crypto.randomUUID() } }) });
       });
     };
     worker.postMessage({ ...question, model: new URL('/models/bottle.onnx', location.href).href });

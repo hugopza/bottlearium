@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { readdirSync, statSync } from 'node:fs'
 import test from 'node:test'
 import { look } from '../src/cellar3d/look.js'
-import { parts } from '../src/cellar3d/bottle.js'
+import { drape, parts } from '../src/cellar3d/bottle.js'
+import { edgeAt, relief, reliefAt } from '../src/cellar3d/foil.js'
 import { READY } from '../src/cellar3d/ready.js'
 import { isBeingRead, toDrawing } from '../src/bottleLook.ts'
 import { drawLabel } from '../src/cellar3d/labels.js'
@@ -108,4 +109,35 @@ test('one picture of the glass serves every label, and never mixes with the pict
   const [key, plain] = bare(bottle); assert.equal(plain.appearance.label, undefined); assert.equal(plain.appearance.glass, '#202010'); assert.equal(bottle.appearance.label, label)
   assert.equal(bare({ ...bottle, appearance: { ...bottle.appearance, label: { ...label, id: 'b' }, backLabel: label } })[0], key)
   assert.notEqual(bare({ ...bottle, appearance: { ...bottle.appearance, glass: '#303010' } })[0], key); assert.notEqual(keyOf(plain), key)
+})
+
+/** Outline of a sparkling wine: its neck, and over it whatever [height, radius] says. */
+const sparkling = top => [[0, .125], [.013, .135], [.4, .135], [.5, .12], [.6, .085], [.7, .058], [.78, .049], ...top]
+const CORKED = sparkling([[.845, .047], [.86, .052], [.885, .054], [.905, .049], [.95, .048], [1, .046]]), OPEN = sparkling([[.94, .045], [.95, .053], [.985, .053], [1, .05]]), PLAIN = sparkling([[.9, .046], [1, .046]])
+
+test('the outline of a sparkling wine tells its cork, its open mouth or a plain capsule', () => {
+  const top = (profile, category = 'sparkling', more = {}) => look({ ...bottle({ profile, glass: '#1c2a14', capsule: '#c9a24a', ...more }), category }).f.top
+  assert.deepEqual([CORKED, OPEN, PLAIN].map(p => top(p)), ['cork', 'open', undefined])
+  for (const category of categories.filter(c => c !== 'sparkling')) { const l = look({ ...bottle({ profile: CORKED }), category }); assert.ok(!l.f.top && !l.foil, category); assert.ok(!look({ id: '', name: 'a', category }).foil, category) }
+  const unseen = look({ id: '', name: 'a', category: 'sparkling' }); assert.equal(unseen.f.top, 'cork')             // with no outline the kind of wine decides
+  assert.ok(radiusAt(unseen.f, unseen.f.h - .038) > unseen.f.neck * 1.1 && radiusAt(unseen.f, unseen.f.h - .065) < unseen.f.neck * 1.02)
+})
+
+test('an open sparkling wine keeps its glass mouth, and its foil only when there is some left', () => {
+  const draw = appearance => look({ ...bottle({ profile: OPEN, glass: '#1c2a14', ...appearance }), category: 'sparkling' })
+  assert.ok(draw({}).bald && !draw({}).foil); assert.ok(draw({ capsule: '#20301a', capsuleFrom: .93 }).bald, 'the glass of the neck is not a capsule')
+  const left = draw({ capsule: '#c9a24a', capsuleFrom: .6 }); assert.ok(!left.bald && left.foil.to < left.f.h - .02)
+})
+
+test('the foil follows the edge, the colours and the height of its photo', () => {
+  const neck = { id: 'n', blob: new Blob(['x']), bottom: .55, top: 1, edge: [.6, .58, .55, .58, .6], colours: [[.57, '#101010'], [.7, '#d0b060'], [.95, '#d0b060']] }
+  const l = look({ ...bottle({ profile: CORKED, neck }), category: 'sparkling' }); close(edgeAt(l, 0), .55 * l.f.h); close(edgeAt(l, .5), .6 * l.f.h); assert.ok(l.foil.from < .55 * l.f.h)
+  const foil = drape(l, 24, 20), { position, color } = foil.attributes; assert.ok(position.array.every(Number.isFinite)); assert.ok(position.count < 700)
+  assert.ok(color.getX(0) < .2 && color.getX(24 * 20) > .3); foil.dispose()
+  const key = b => keyOf({ ...bottle({ profile: CORKED, neck: b }), category: 'sparkling' }); assert.notEqual(key(neck), key({ ...neck, id: 'm' })); assert.notEqual(key(neck), key())
+})
+
+test('the relief of the foil closes around the neck and stays thin', () => {
+  for (let d = .001; d < .14; d += .003) close(reliefAt(0, d), reliefAt(1, d), 1e-9)
+  const { data, width, height } = relief(); assert.equal(data.length, width * height * 4); assert.ok(Math.max(...Array.from({ length: 200 }, (_, i) => reliefAt(i * .137, i * .0006))) < .0025)
 })

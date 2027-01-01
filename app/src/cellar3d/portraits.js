@@ -5,6 +5,8 @@ import { isOpening, opened, onOpening } from './turn.js'
 
 // Pictures of single bottles: asked for by the page, drawn one by one, kept on the device. No drawing code until one must be drawn.
 const VERSION = 4                                                     // raise it when the drawing changes
+const SPARKLING = 1                                                   // the same, for sparkling wines
+const MEASURED = 1                                                    // the same, for bottles read from a photo only: the examples keep their files
 const KEEP = 12e6, IDLE = 1500, LINKS = 200                           // bytes on disk; ms before the renderer closes; pictures at hand
 export const TILT = .05, EDGE = .001
 
@@ -19,16 +21,17 @@ const TALLEST = Math.max(...Object.values(SHAPES).map(tall))
 export function outline(bottle) {
   const l = look(bottle), { f } = l, { width } = frame(f), mm = v => +(v * 1000).toFixed(1), side = [], steps = 24
   for (let i = 0; i <= steps; i++) side.push(f.shoulder + (f.neckAt - f.shoulder) * i / steps)
-  const line = (ys, s) => ys.map(y => `${mm(s * radiusAt(f, y))} ${mm(-y)}`), ys = [0, .002, .006, ...side].filter(y => y < f.capFrom), cap = f.capFrom
+  const line = (ys, s) => ys.map(y => `${mm(s * radiusAt(f, y))} ${mm(-y)}`), ys = [0, .002, .006, ...side].filter(y => y < (l.foil ? f.h - .075 : f.capFrom)), cap = l.foil ? Math.max(f.capFrom, f.h - .075) : f.capFrom
+  const wide = f.measured ? Math.max(...Array.from({ length: 12 }, (_, i) => radiusAt(f, cap + (f.h - .002 - cap) * i / 11))) : f.neck
   const tint = l.clear ? l.liquid : l.glass.map(v => Math.round(255 * (l.soak[1] > 60 ? v * .2 : v) ** (1 / 2.2)))   // red wine shows almost black
   return {
     ratio: width / TALLEST, height: tall(f) / TALLEST, viewBox: `${mm(-width / 2)} ${mm(-f.h - EDGE)} ${mm(width)} ${mm(tall(f))}`,
     body: `M${line([...ys, cap], -1).join('L')}L${line([...ys, cap].reverse(), 1).join('L')}Z`, fill: l.clear ? tint : `rgb(${tint})`,
-    cap: { x: mm(-f.neck - .001), y: mm(-f.h), width: mm(2 * f.neck + .002), height: mm(f.h - cap), fill: l.cap },
+    cap: { x: mm(-wide - .001), y: mm(-f.h), width: mm(2 * wide + .002), height: mm(f.h - cap), fill: l.cap },
     label: { x: mm(-f.r * .94), y: mm(-f.label[1]), width: mm(f.r * 1.88), height: mm(f.label[1] - f.label[0]), fill: l.paper },
   }
 }
-export function keyOf(bottle) { const { label, ...rest } = bottle.appearance ?? {}, p = label && [label.id, label.blob?.size, label.bottom, label.top, label.width, label.outline]; return JSON.stringify([VERSION, bottle.name, bottle.vintage ?? '', bottle.origin ?? '', bottle.category ?? '', bottle.shape ?? '', bottle.example ? 1 : 0, p, rest.profile, rest.glass, rest.capsule, rest.capsuleFrom]) }
+export function keyOf(bottle) { const { label, ...rest } = bottle.appearance ?? {}, p = label && [label.id, label.blob?.size, label.bottom, label.top, label.width, label.outline]; return JSON.stringify([VERSION, bottle.name, bottle.vintage ?? '', bottle.origin ?? '', bottle.category ?? '', bottle.shape ?? '', bottle.example ? 1 : 0, p, rest.profile, rest.glass, rest.capsule, rest.capsuleFrom, ...rest.profile || rest.glass ? [MEASURED] : [], ...bottle.category === 'sparkling' || !bottle.category && bottle.shape === 'sparkling' ? [SPARKLING, rest.neck && [rest.neck.id, rest.neck.edge]] : []]) }
 // The same bottle without its label: the glass looks the same from every side, so one picture is enough to turn it.
 export const bare = bottle => { const { label, backLabel, ...appearance } = bottle.appearance ?? {}, b = { ...bottle, bare: true, appearance: bottle.appearance && appearance }; return [`bare ${keyOf(b)}`, b] }
 

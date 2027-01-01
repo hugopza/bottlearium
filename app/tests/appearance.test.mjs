@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { analyse, analyseBack } from '../src/appearance/analyse.ts';
 import { suggestCategory } from '../src/appearance/category.ts';
+import { readNeck } from '../src/appearance/neck.ts';
+import { findSilhouette, outline } from '../src/appearance/silhouette.ts';
 import { evenLight, trim } from '../src/appearance/label.ts';
 
 const PAPER = [236, 232, 220], INK = [40, 30, 60], GLASS = [24, 34, 20], CAPSULE = [120, 24, 30], WALL = [176, 170, 160], SKIN = [214, 160, 130];
@@ -251,6 +253,57 @@ test('a second label behind is not made up', async () => {
   }
 });
 
+/** A bottle of any outline: `shape(t)` is its radius in pixels, `t` from 0 at the top to 1 at the base. The mask is coarse and trembles, as the real one. */
+function shaped(shape, { tremor = 0, hand = false } = {}) {
+  const width = 600, height = 800, top = 60, base = 740, small = 240, tall = 320;
+  const photo = { data: new Uint8ClampedArray(width * height * 4), width, height }, mask = { data: new Float32Array(small * tall), width: small, height: tall };
+  const radius = (y) => y < top || y > base ? 0 : shape((y - top) / (base - top));
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const r = radius(y) + tremor * Math.sin(y * 0.9), noise = ((x * 7919 + y * 104729) % 7) - 3, finger = hand && x > 300 && x - 300 < radius(y) + 34 && y > 420 && y < 560;
+    const color = finger ? SKIN : Math.abs(x - 300) < r ? GLASS : WALL;
+    for (let k = 0; k < 3; k++) photo.data[(y * width + x) * 4 + k] = color[k] + noise;
+    photo.data[(y * width + x) * 4 + 3] = 255;
+  }
+  for (let y = 0; y < tall; y++) for (let x = 0; x < small; x++) {
+    const px = x * 2.5 + 1.25, py = y * 2.5 + 1.25, r = radius(py);
+    mask.data[y * small + x] = Math.abs(px - 300) < r || (hand && px > 300 && px - 300 < r + 34 && py > 420 && py < 560) ? 1 : 0;
+  }
+  return outline(findSilhouette(photo, mask));
+}
+const ramp = (t, from, to) => { const k = Math.min(1, Math.max(0, (t - from) / (to - from))); return k * k * (3 - 2 * k); };
+const radiusOf = (profile, height) => { const i = Math.max(1, profile.findIndex(([h]) => h >= height)), [a, b] = [profile[i - 1], profile[i]]; return a[1] + (b[1] - a[1]) * (height - a[0]) / (b[0] - a[0]); };
+/** Largest distance to the real outline, as a share of the height, away from its corners. */
+function off(profile, shape, from = 0.02, to = 0.97, corners = []) {
+  let most = 0;
+  for (let t = from; t < to; t += 0.005) if (!corners.some((corner) => Math.abs(t - corner) < 0.012)) most = Math.max(most, Math.abs(radiusOf(profile, 1 - t) - shape(t) / 680));
+  return most;
+}
+
+test('a body that is not straight is drawn as it is', () => {
+  const waisted = (t) => 30 + 70 * ramp(t, 0.2, 0.34) - 22 * ramp(t, 0.4, 0.6) + 22 * ramp(t, 0.7, 0.9);
+  const long = (t) => 26 + 56 * ramp(t, 0.15, 0.3) + 24 * t;
+  assert.ok(off(shaped(waisted), waisted) < 0.008, `${off(shaped(waisted), waisted)}`);
+  assert.ok(shaped(long), 'A long cone is a bottle too');
+});
+
+test('a stopper wider than the neck keeps its width', () => {
+  const cap = (t) => t < 0.12 ? 46 : t < 0.24 ? 28 : 28 + 62 * ramp(t, 0.24, 0.4);
+  assert.ok(off(shaped(cap), cap, 0.02, 0.97, [0.12]) < 0.008, `${off(shaped(cap), cap, 0.02, 0.97, [0.12])}`);
+  const ball = (t) => t < 0.11 ? 44 * Math.sqrt(Math.max(0, 1 - ((t - 0.0647) / 0.0647) ** 2)) : t < 0.24 ? 26 : 26 + 70 * ramp(t, 0.24, 0.4);
+  const profile = shaped(ball);
+  assert.ok(radiusOf(profile, 0.935) * 680 > 41 && radiusOf(profile, 0.985) * 680 < 35, 'The ball is not round');
+});
+
+test('tremor and fingers are not part of the outline', () => {
+  const wine = (t) => t < 0.24 ? 30 : 30 + 50 * ramp(t, 0.24, 0.36);
+  const calm = shaped(wine, { tremor: 1.2 });
+  assert.ok(calm.length < 30, `${calm.length} points`);
+  for (const hand of [false, true]) {
+    const body = shaped(wine, { hand, tremor: 1.2 }).filter(([h]) => h > 0.03 && h < 0.55).map(([, r]) => r);
+    assert.ok(Math.max(...body) - Math.min(...body) < 0.001, `hand ${hand}: ${body}`);
+  }
+});
+
 test('a label behind is taken from as near as the camera asks for, without the one cut off below', async () => {
   const view = { scale: 4, left: 200, top: 325, width: 800, height: 1040 }, from = LABEL.bottom + 14;
   const back = photograph({ ...view, turned: true });
@@ -274,4 +327,22 @@ test('what is printed right on the glass behind is shown as it is', async () => 
   const { label, image } = await analyseBack(photo, async () => mask);
   share(image.height / image.width, 360 / 290, 0.35);
   assert.ok(label.top - label.bottom > 0.1 && !label.outline);
+});
+
+test('the foil of a sparkling wine is read down to its edge, and only where it is clear', () => {
+  const FOIL = [205, 170, 90], BAND = [120, 30, 50], DARK = [26, 48, 22], r = 90, cut = (x) => 290 - 40 * Math.abs(x);
+  const shape = (y) => { const t = (y - 60) / r; return t < 0 || y > 740 ? 0 : r * (t < 0.7 ? 0.36 : t < 1 ? 0.41 : t < 1.5 ? 0.34 : 0.34 + 0.66 * ramp(t, 1.5, 4.3)); };
+  const draw = (foil) => {
+    const width = 600, height = 800, photo = { data: new Uint8ClampedArray(width * height * 4), width, height }, mask = { data: new Float32Array(width * height), width, height };
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      const half = shape(y), u = (x - 300) / (half || 1), inside = half > 0 && Math.abs(u) < 1, color = !inside ? WALL : foil && y < cut(u) ? (y > cut(u) - 30 ? BAND : FOIL) : DARK;
+      for (let k = 0; k < 3; k++) photo.data[(y * width + x) * 4 + k] = color[k] + ((x * 7919 + y * 104729) % 7) - 3;
+      photo.data[(y * width + x) * 4 + 3] = 255; mask.data[y * width + x] = inside ? 1 : 0;
+    }
+    const silhouette = findSilhouette(photo, mask); return readNeck(photo, silhouette, { profile: outline(silhouette, 0.1) });
+  };
+  const { foil, image, glass } = draw(true), [r0, g0, b0] = [1, 3, 5].map((i) => parseInt(glass.slice(i, i + 2), 16));
+  near([r0, g0, b0], DARK, 20); share(foil.edge[24], (740 - 290) / 680, 0.02); assert.ok(foil.edge[24] < foil.edge[3], 'Its point is lower than its sides');
+  near(at(image, 0.5, 0.4), FOIL, 40); near([1, 3, 5].map((i) => parseInt(foil.colours.at(-1)[1].slice(i, i + 2), 16)), FOIL, 40);
+  assert.ok(!draw(false)?.foil, 'There is no foil on bare glass');
 });

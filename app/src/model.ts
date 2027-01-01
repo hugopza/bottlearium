@@ -9,6 +9,8 @@ export type Variant = { id: string; editionId: string; geometryId?: string; volu
 export type Photo = { id: string; blob: Blob };
 /** A real label, flattened and seen from the front, and where it sits: fractions of the bottle's height (from the base) and of its body width. */
 export type LabelPicture = Photo & { bottom: number; top: number; width: number; /** Closed outlines of a label that is not a rectangle, as fractions of the picture from its top left corner. Outside them there is glass. */ outline?: [number, number][][] };
+/** The front of the foil of a sparkling wine, unrolled (2.5 radians). Heights are fractions of the bottle's height. */
+export type NeckPicture = Photo & { bottom: number; top: number; /** Its lower edge, from left to right. */ edge: number[]; /** From the base up: [height, #rrggbb]. */ colours: [number, string][] };
 /** What the drawn bottle copies from the real one. Read from the photo; every part is optional, and only reliable parts are kept. */
 export type Appearance = {
   label?: LabelPicture;
@@ -21,6 +23,11 @@ export type Appearance = {
   capsule?: string;
   /** Where the capsule starts, as a fraction of the bottle's height. */
   capsuleFrom?: number;
+  /**
+   * The foil of a sparkling wine as the photo shows it, from the front: what is printed on it, with its lower edge cut out.
+   * It stays on this device: the account does not keep it, and without it the foil has only the colour of the capsule.
+   */
+  neck?: NeckPicture;
 };
 export type Bottle = { id: string; variantId: string; addedAt: string; /** The original picture stays with its owner; others only see the appearance. */ photo?: Photo; /** Close pictures of the labels, as private as the photo. */ labels?: { front?: Photo; back?: Photo }; /** The photo of the back whose label was already looked for, found or not. */ backRead?: string; appearance?: Appearance; /** The picture of its label is still on its way from the account. */ labelComing?: boolean; canonicalId?: string; /** Place on the shelf of favourites, from 0. */ favorite?: number };
 

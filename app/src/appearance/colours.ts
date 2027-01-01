@@ -45,7 +45,7 @@ export function readColours(strip: Strip, { frame, widths, step, body, seen: { t
   if (glass) result.glass = shade(glass);
 
   const tall = frame.base - frame.top, first = frame.top + tall * 0.06, last = Math.min(frame.top + tall * 0.42, body[0] - 0.1);
-  let best = { edge: 0, v: 0 };
+  const edges: { edge: number; v: number }[] = [];
   const wide = (v: number) => widths[clamp(Math.round((v - frame.top) / step), 0, widths.length - 1)];
   const row = (v: number) => {
     const y = clamp(Math.round((v - strip.top) * strip.scale), 0, strip.height - 1), w = wide(v) * 0.75, out: Rgb[] = [];
@@ -59,11 +59,28 @@ export function readColours(strip: Strip, { frame, widths, step, body, seen: { t
     const a = row(v - 0.05), b = row(v + 0.05), c = row(v - 0.12), d = row(v + 0.12);
     const gaps = a.map((_, i) => Math.min(...[[a, b], [c, d], [a, d]].map(([p, q]) => Math.hypot(p[i][0] - q[i][0], p[i][1] - q[i][1], p[i][2] - q[i][2]))));
     const edge = quantile(gaps, 0.25);
-    if (edge > best.edge) best = { edge, v };
+    edges.push({ edge, v });
+  }
+  // Below the capsule there may be a paper band, the level of the drink or the shoulder: the first clear edge is the one.
+  const most = Math.max(0, ...edges.map(({ edge }) => edge)), peak = (i: number) => edges.slice(Math.max(0, i - 6), i + 7).every(({ edge }) => edge <= edges[i].edge);
+  const around = (from: number, to: number): Rgb => typical(strip, { from, to, half: 0.7 * wide((from + to) / 2) }) ?? [0, 0, 0], unlike = (a: Rgb, b: Rgb) => Math.hypot(...a.map((value, k) => value - b[k]));
+  const clear = edges.filter(({ edge }, i) => edge >= 0.6 * most && peak(i));
+  // Letters and patterns on a capsule have the same colour above and below.
+  let at = clear.findIndex(({ edge, v }) => edge === most || unlike(around(v - 0.4, v - 0.06), around(v + 0.06, v + 0.4)) > 30);
+  // An open bottle: first its glass mouth, and then what is left of the capsule.
+  const mouth = clear[at], glassy = around(body[0] - 0.4, body[0]);
+  if (top && mouth && mouth.v - frame.top < 0.75 && clear[at + 1] && unlike(around(frame.top + 0.12, mouth.v - 0.06), glassy) < 45 && unlike(around(mouth.v + 0.06, mouth.v + 0.4), glassy) > 45) at++;
+  let best = clear[at] ?? { edge: 0, v: 0 };
+  // A stopper much wider than the neck ends where it stops being wide. The cork and wire of a sparkling wine are longer than that, under the same foil.
+  const near = Array.from(widths.slice(0, Math.round(1.1 / step))), cap = quantile(near, 0.97), end = near.reduce((last, width, i) => width > 0.94 * cap ? i : last, 0);
+  const stop = frame.top + near.findIndex((width, i) => i > end && width < 0.9 * cap) * step, under = near.slice(end);
+  if (top && end < near.length - 8 && stop - frame.top < 2 * cap && Math.min(...under) < 0.84 * cap) {
+    const there = edges.filter(({ v }) => Math.abs(v - stop) < 0.15).sort((a, b) => b.edge - a.edge)[0];
+    if (there?.edge >= 14) best = { edge: 30, v: stop };
   }
   if (best.edge < (top ? 14 : 30) || (!top && wide(best.v) > 0.7)) return result;
   const half = quantile(widths.slice(3, Math.max(4, Math.round((best.v - frame.top) / step) - 3)), 0.3) * 0.7;
-  const capsule = typical(strip, { from: frame.top + (top ? 0.15 : 0.05), to: best.v - (top ? 0.1 : 0.05), half });
+  const capsule = typical(strip, { from: at > 0 && mouth !== clear[at] && best.edge === clear[at].edge ? mouth.v + 0.06 : frame.top + (top ? 0.15 : 0.05), to: best.v - (top ? 0.1 : 0.05), half });
   if (capsule) {
     result.capsule = shade(capsule);
     result.capsuleFrom = best.v;

@@ -228,7 +228,8 @@ function inPhoto<T extends LabelBox>(photo: Pixels, { frame }: Silhouette, box: 
 /** When the bottle cannot be told from the room, it is in the middle, almost as wide as the photo: where the camera asks for it. */
 function supposed({ width, height }: Pixels): Silhouette {
   const radius = width * 0.45, end = height / 2 / radius;
-  return { frame: { x: width / 2, y: height / 2, dx: 0, dy: 1, radius, taper: 0, top: -end, base: end }, widths: new Float32Array(Math.ceil(2 * end / 0.02)).fill(1), step: 0.02, seen: { top: false, base: false }, body: [-end, end] };
+  const widths = new Float32Array(Math.ceil(2 * end / 0.02)).fill(1);
+  return { frame: { x: width / 2, y: height / 2, dx: 0, dy: 1, radius, taper: 0, top: -end, base: end }, widths, uneven: widths.slice().fill(0), corner: 0.1, step: 0.02, seen: { top: false, base: false }, body: [-end, end] };
 }
 
 /** What is known of the bottle from the front. */

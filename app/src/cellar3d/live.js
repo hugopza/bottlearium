@@ -1,5 +1,6 @@
 import * as THREE from 'three'
-import { parts } from './bottle.js'
+import { drape, parts } from './bottle.js'
+import { FOIL, paintFoil, relief } from './foil.js'
 import { bottleMaterials, buildBottles, freeBottles, studioScene } from './glass.js'
 import { drawLabel, openLabel } from './labels.js'
 import { LIGHT, SHOULDER } from './light.js'
@@ -17,6 +18,13 @@ ${LIGHT}${SHOULDER}void main() {
   vec3 n = normalize( vN ); vec2 edge = min( vAt, 1. - vAt ) * size;
   float F = .035 + .5 * pow( 1. - max( 0., - dot( look, n ) ), 5. );
   gl_FragColor = vec4( shoulder( c.rgb * matt( vP, n ) * mix( .80, 1., smoothstep( 0., .0005, min( edge.x, edge.y ) ) ) + F * light( vP, reflect( look, n ), .45 ) * .25 ), a );
+}`
+
+// The foil turns too: the folds and what is printed on it are not the same from every side.
+const WRAP = `uniform float high; uniform vec3 look; varying vec3 vP, vN, vAt;
+${LIGHT}${SHOULDER}${FOIL}void main() {
+  float a = atan( vAt.x, vAt.z ) / 6.2831853; vec4 c = foilAt( a, vAt.y ); float s = clamp( ( c.a - .5 ) / max( fwidth( c.a ), 1e-3 ) + .5, 0., 1. ); if ( s <= 0. ) discard;
+  gl_FragColor = vec4( shoulder( foilColor( vP, look, normalize( vN ), high, a, c.rgb / max( c.a, .01 ) ) ), s );
 }`
 
 // One bottle that turns, over its picture. Round glass is the same from every side: its picture without label stays still and only the labels move.
@@ -47,6 +55,14 @@ export async function createLive(bottle, wanted = () => true) {
     }
     const { back: behind, ...shapes } = parts(l, 96, true); for (const g of Object.values(shapes)) keep(g)
     await paper(shapes.label, f, l.image); let back = l.back && await paper(behind, l.back, l.back.image, true); if (!back) behind?.dispose()
+    if (l.foil && !square) {
+      const c = document.createElement('canvas'), image = l.foil.neck?.blob && await openLabel(l.foil.neck.blob).catch(() => undefined), r = relief(); c.width = 512; c.height = 1024
+      paintFoil(c.getContext('2d', { willReadFrequently: true }), l, image, 512, 1024); image?.close?.()
+      const foilMap = keep(new THREE.CanvasTexture(c)), foilRelief = keep(new THREE.DataTexture(r.data, r.width, r.height)); foilMap.colorSpace = THREE.SRGBColorSpace; foilRelief.minFilter = foilRelief.magFilter = THREE.LinearFilter; foilMap.minFilter = THREE.LinearFilter; foilMap.generateMipmaps = false
+      for (const t of [foilMap, foilRelief]) { t.wrapS = THREE.RepeatWrapping; t.needsUpdate = true; renderer.initTexture(t) } c.width = c.height = 0
+      const uniforms = { foilMap: { value: foilMap }, foilRelief: { value: foilRelief }, uFoil: { value: new THREE.Vector4(l.foil.from, l.foil.to, l.foil.turn, l.metal) }, high: { value: f.h }, look: { value: new THREE.Vector3(0, -Math.sin(a), -Math.cos(a)) } }
+      turning.add(new THREE.Mesh(keep(drape(l, 128, 72, .0003, true)), keep(new THREE.ShaderMaterial({ vertexShader: VERT.replace('varying vec2 vAt;', 'varying vec3 vAt;').replace('vAt = uv', 'vAt = position'), fragmentShader: WRAP, uniforms, transparent: true }))))
+    }
     if (square) {
       const pmrem = new THREE.PMREMGenerator(renderer), room = studioScene(); scene.environment = keep(pmrem.fromScene(room, 0, .1, 50, { size: 256 })).texture
       room.traverse(o => { o.geometry?.dispose(); o.material?.dispose() }); pmrem.dispose()

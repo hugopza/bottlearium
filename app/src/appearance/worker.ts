@@ -4,11 +4,14 @@ import wasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url';
 import { analyse, analyseBack } from './analyse.ts';
 import type { Analysis } from './analyse.ts';
 import type { Appearance } from '../model.ts';
+import { readNeck } from './neck.ts';
+import type { Neck } from './neck.ts';
+import { findSilhouette } from './silhouette.ts';
 import { clamp } from './image.ts';
 import type { Pixels } from './image.ts';
 import type { Mask } from './silhouette.ts';
 
-export type Answer = 'ready' | { failed: string } | Omit<Analysis, 'image'> & { labelBlob?: Blob };
+export type Answer = 'ready' | { failed: string } | Omit<Analysis, 'image'> & { labelBlob?: Blob; foil?: Neck['foil'] & { blob: Blob } };
 
 const LONGEST = 2400; // Enough for a label 700 pixels wide, and bearable for the memory of a phone.
 const SIDE = 320;
@@ -85,7 +88,11 @@ onmessage = async ({ data }: MessageEvent<Question & { model: string }>) => {
       return answer({ ...rest, labelBlob: found && await encode(found) });
     }
     const whole = data.whole && await decode(data.whole), close = data.front && await decode(data.front);
-    const { image, ...rest } = await analyse({ whole, close }, findBottle);
-    answer({ ...rest, labelBlob: image && await encode(image) });
+    let mask: Mask | undefined;
+    const { image, ...rest } = await analyse({ whole, close }, async (photo) => { const found = await findBottle(photo); if (photo === whole) mask = found; return found; });
+    const silhouette = whole && mask && rest.profile && findSilhouette(whole, mask), seen = silhouette && readNeck(whole, silhouette, rest);
+    if (seen) rest.glass ??= seen.glass;
+    const foil = seen?.foil && seen.image && { ...seen.foil, blob: await encode(seen.image) };
+    answer({ ...rest, labelBlob: image && await encode(image), foil });
   } catch (error) { answer({ failed: String(error) }); }
 };
