@@ -1,13 +1,14 @@
 // The foil of a bottle of sparkling wine, from the front: where it really ends, its colours, and what is printed on it.
 import type { Appearance, NeckPicture } from '../model.ts';
 import { topOf } from '../tops.ts';
+import { distinct } from './colours.ts';
 import { clamp, hex, luma, quantile, sample } from './image.ts';
 import type { Pixels, Rgb } from './image.ts';
 import { toPhoto } from './silhouette.ts';
 import type { Silhouette } from './silhouette.ts';
 
 /** `glass` is that of the shoulder, which shows even when the label is not found. `foil` comes without its pixels. */
-export type Neck = { glass: string; foil?: Omit<NeckPicture, 'id' | 'blob'>; image?: Pixels };
+export type Neck = { glass?: string; foil?: Omit<NeckPicture, 'id' | 'blob'>; image?: Pixels };
 
 const HANG = 0.1; // As in the rest of the reading.
 const ARC = 2.5, COLUMNS = 49, STEP = 0.02; // Radians seen from the front; the grid in which the edge of the foil is looked for.
@@ -31,6 +32,7 @@ export function readNeck(photo: Pixels, { frame, widths, step, seen, body }: Sil
   // The glass of each column: it has its own reflections, which go up and down.
   const glass = Array.from({ length: COLUMNS }, (_, j) => column(j, rows - 18, rows));
   const head = middle(grid.slice(8, 24).flatMap((row) => row.slice(12, 37))), skirt = middle(grid.slice(60, 85).flatMap((row) => row.slice(12, 37))), mirror = middle(glass.slice(12, 37));
+  const tint = distinct(mirror) ? { glass: hex(mirror) } : {};
   const open = shape === 'open' || (apart(head, mirror) < 40 && apart(skirt, head) > 60);
 
   // The edge that best leaves the glass below and the foil above. Both halves are looked at together: a shine or a hand is only on one.
@@ -57,11 +59,11 @@ export function readNeck(photo: Pixels, { frame, widths, step, seen, body }: Sil
   const near = (j: number, from: number, to: number) => column(j, clamp(from, 0, rows - 2), clamp(to, 2, rows)), change = line.map((i, j) => apart(near(j, i - 8, i - 1), near(j, i + 2, i + 9)));
   const like = line.map((i, j) => apart(near(j, i + 3, i + 15), glass[j]));
   // A real edge changes the colour all along, and below it there is only glass.
-  if (quantile(change, 0.25) < 21 || quantile(change, 0.5) < 32 || quantile(like, 0.75) > 45) return { glass: hex(mirror) };
+  if (quantile(change, 0.25) < 21 || quantile(change, 0.5) < 32 || quantile(like, 0.75) > 45) return tint;
 
   // What is left on an open bottle starts under the glass of its mouth.
   const from = open ? Math.max(0, grid.findIndex((row, i) => i > 10 && apart(middle(row.slice(12, 37)), mirror) > 45)) : 0, to = Math.max(...line);
-  if (to - from < 30) return { glass: hex(mirror) };
+  if (to - from < 30) return tint;
   // The neck shines in upright stripes: each column loses the light it has over what is usual at its height. Letters take less than half of any of them.
   const light = grid.slice(0, to).map((row) => row.map((color) => luma(...color))), slabs = Math.max(2, Math.round((to - from) / 30));
   const gains = Array.from({ length: slabs }, (_, k) => {
@@ -76,7 +78,7 @@ export function readNeck(photo: Pixels, { frame, widths, step, seen, body }: Sil
   };
   const size = ARC * quantile(widths.slice(from, to), 0.5) * frame.radius, tallest = (to - from) * STEP * frame.radius, k = Math.min(1, 320 / size, 900 / tallest);
   const width = Math.round(size * k), height = Math.round(tallest * k), image: Pixels = { data: new Uint8ClampedArray(width * height * 4), width, height };
-  if (width < 40) return { glass: hex(mirror) };
+  if (width < 40) return tint;
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
     const [u, v] = [(x + 0.5) / width, (y + 0.5) / height], color = at(ARC * (u - 0.5), frame.top + (from + (to - from) * v) * STEP), p = (y * width + x) * 4, g = gain(u, v);
     for (let c = 0; c < 3; c++) image.data[p + c] = color[c] * g;
@@ -93,5 +95,5 @@ export function readNeck(photo: Pixels, { frame, widths, step, seen, body }: Sil
     if (pixels.length > 20) colours.push([place(from + (to - from) * (n + 0.5) / 16), hex(middle(pixels))]);
   }
   const even = line.map((_, j) => quantile(line.slice(Math.max(0, j - 1), j + 2), 0.5));
-  return { glass: hex(mirror), ...(colours.length > 3 && { foil: { bottom: place(to), top: place(from), edge: even.map(place), colours }, image }) };
+  return { ...tint, ...(colours.length > 3 && { foil: { bottom: place(to), top: place(from), edge: even.map(place), colours }, image }) };
 }

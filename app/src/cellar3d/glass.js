@@ -89,7 +89,7 @@ export function labelMaterial(map, cols) {
 // Without a material for the labels they are left out.
 export function buildBottles(list, mats, label, segs) {
   const group = new THREE.Group(), kinds = new Map()
-  list.forEach((b, cell) => { const k = b.l.f.side || b.l.image || b.l.f.capFrom !== b.l.f.usual ? cell : `${b.l.shape}:${b.l.clear}:${b.l.stopper}`; kinds.has(k) || kinds.set(k, []); kinds.get(k).push({ ...b, cell }) })
+  list.forEach((b, cell) => { const k = b.l.f.side || b.l.image || b.l.f.capFrom !== b.l.f.usual ? cell : `${b.l.shape}:${b.l.clear}:${b.l.stopper}:${!!b.l.noFront}`; kinds.has(k) || kinds.set(k, []); kinds.get(k).push({ ...b, cell }) })
   const inst = (own, size, fn) => new THREE.InstancedBufferAttribute(new Float32Array(own.flatMap(fn)), size)
   for (const own of kinds.values()) {
     const { clear, stopper, f } = own[0].l, P = parts(own[0].l, segs), color = new THREE.Color()

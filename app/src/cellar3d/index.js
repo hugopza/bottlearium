@@ -142,7 +142,7 @@ export async function createCellar(container, options = {}) {
       read(src).then(blob => openLabel(blob, { resizeWidth: 256, resizeHeight: 256, resizeQuality: 'high' })).then(image => {   // as large as its place on the shelf
         if (dead || images.get(b.id) !== entry) return image.close()
         entry.image = image; painting ||= setTimeout(() => { painting = 0; if (!lost) paintLabels() }, 80);
-      }).catch(() => {})                                              // unreadable image: plain paper stays
+      }).catch(() => {})                                              // unreadable image: leave the glass bare
     }
   }
   function paintLabels() {
@@ -165,7 +165,7 @@ export async function createCellar(container, options = {}) {
       return { id: src.id, src, l, f, sp, m, inv: m.clone().invert(), centre: new THREE.Vector3(0, f.h / 2, 0).applyMatrix4(m), shelf: z, box: new THREE.Box3(new THREE.Vector3(-f.r, 0, -f.r), new THREE.Vector3(f.r, f.h, f.r)) }
     })
     loadLabels(items)
-    const key = JSON.stringify(bottles.map(b => [b.id, b.src.name, b.src.vintage, b.src.origin, b.src.category, b.src.example, b.l.shape, b.l.f.label, b.l.f.span, !!pictureOf(b.src)]))
+    const key = JSON.stringify(bottles.map(b => [b.id, b.src.name, b.src.vintage, b.src.origin, b.src.category, b.src.example, b.l.shape, b.l.f.label, b.l.f.span, b.l.noFront, !!pictureOf(b.src)]))
     if (key !== labelKey || !label) { labelKey = key; paintLabels() }
     if (group) freeBottles(group); drop(shadows); shadows?.removeFromParent(); shadows = null
     scene.add(group = buildBottles(bottles, rackMats, label, 40))

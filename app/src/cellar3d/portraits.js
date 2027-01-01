@@ -1,4 +1,4 @@
-import { hash, look } from './look.js'
+import { hash, look, photographed } from './look.js'
 import { READY } from './ready.js'
 import { SHAPES, radiusAt } from './shapes.js'
 import { isOpening, opened, onOpening } from './turn.js'
@@ -6,7 +6,7 @@ import { isOpening, opened, onOpening } from './turn.js'
 // Pictures of single bottles: asked for by the page, drawn one by one, kept on the device. No drawing code until one must be drawn.
 const VERSION = 4                                                     // raise it when the drawing changes
 const SPARKLING = 1                                                   // the same, for sparkling wines
-const MEASURED = 2                                                    // the same, for bottles read from a photo only: the examples keep their files
+const MEASURED = 3                                                    // the same, for bottles read from a photo only: the examples keep their files
 const KEEP = 12e6, IDLE = 1500, LINKS = 200                           // bytes on disk; ms before the renderer closes; pictures at hand
 export const TILT = .05, EDGE = .001
 
@@ -28,10 +28,10 @@ export function outline(bottle) {
     ratio: width / TALLEST, height: tall(f) / TALLEST, viewBox: `${mm(-width / 2)} ${mm(-f.h - EDGE)} ${mm(width)} ${mm(tall(f))}`,
     body: `M${line([...ys, cap], -1).join('L')}L${line([...ys, cap].reverse(), 1).join('L')}Z`, fill: l.clear ? tint : `rgb(${tint})`,
     cap: { x: mm(-wide - .001), y: mm(-f.h), width: mm(2 * wide + .002), height: mm(f.h - cap), fill: l.cap },
-    label: { x: mm(-f.r * .94), y: mm(-f.label[1]), width: mm(f.r * 1.88), height: mm(f.label[1] - f.label[0]), fill: l.paper },
+    label: { x: mm(-f.r * .94), y: mm(-f.label[1]), width: mm(f.r * 1.88), height: l.noFront ? 0 : mm(f.label[1] - f.label[0]), fill: l.paper },
   }
 }
-export function keyOf(bottle) { const { label, ...rest } = bottle.appearance ?? {}, p = label && [label.id, label.blob?.size, label.bottom, label.top, label.width, label.outline]; return JSON.stringify([VERSION, bottle.name, bottle.vintage ?? '', bottle.origin ?? '', bottle.category ?? '', bottle.shape ?? '', bottle.example ? 1 : 0, p, rest.profile, rest.glass, rest.capsule, rest.capsuleFrom, ...rest.profile || rest.glass ? [MEASURED] : [], ...bottle.category === 'sparkling' || !bottle.category && bottle.shape === 'sparkling' ? [SPARKLING, rest.neck && [rest.neck.id, rest.neck.edge]] : []]) }
+export function keyOf(bottle) { const { label, ...rest } = bottle.appearance ?? {}, p = label && [label.id, label.blob?.size, label.bottom, label.top, label.width, label.outline]; return JSON.stringify([VERSION, bottle.name, bottle.vintage ?? '', bottle.origin ?? '', bottle.category ?? '', bottle.shape ?? '', bottle.example ? 1 : 0, p, rest.profile, rest.glass, rest.capsule, rest.capsuleFrom, ...photographed(bottle) ? [MEASURED] : [], ...bottle.category === 'sparkling' || !bottle.category && bottle.shape === 'sparkling' ? [SPARKLING, rest.neck && [rest.neck.id, rest.neck.edge]] : []]) }
 // The same bottle without its label: the glass looks the same from every side, so one picture is enough to turn it.
 export const bare = bottle => { const { label, backLabel, ...appearance } = bottle.appearance ?? {}, b = { ...bottle, bare: true, appearance: bottle.appearance && appearance }; return [`bare ${keyOf(b)}`, b] }
 

@@ -73,7 +73,8 @@ async function everything(id) {
   await attempt(() => d.call(id, 'get_person', { handle: 'author' }));
   for (const name of ['search_people', 'search_bottles']) await attempt(() => d.call(id, name, { query: '' }));
   await attempt(() => files(id));
-  return JSON.stringify(found);
+  // Without the times: their seconds may look like the start of a coordinate.
+  return JSON.stringify(found).replace(/\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?/g, 'time');
 }
 
 test('every table has row level security and visitors have no rights at all', async () => {

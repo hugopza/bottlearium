@@ -8,7 +8,7 @@ const examples = new Set([...exampleBottles, ...examplePeople.flatMap(({ bottles
 /** What both drawings need. The photos show the whole scene: only what was read from them is used. */
 export const toDrawing = ({ bottle, product, edition, geometry }: BottleView): CellarBottle => ({
   id: bottle.id, name: product.name, vintage: edition.vintage, origin: product.origin, category: product.category,
-  shape: geometry?.shape, appearance: bottle.appearance, example: examples.has(bottle.id),
+  shape: geometry?.shape, appearance: bottle.appearance ?? (bottle.labels?.back ? {} : undefined), example: examples.has(bottle.id),
 });
 
 const blank = new Blob([]);

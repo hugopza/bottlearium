@@ -268,7 +268,7 @@ function follow(strip: Strip, curve: Level, { left, right }: LabelBox): Curve {
 }
 
 /** The label seen from the front, as large as the photo allows. */
-export function unroll(photo: Pixels, { frame }: Silhouette, { top, bottom, left, right }: LabelBox, maximum = 700): { image: Pixels; arc: number } {
+export function unroll(photo: Pixels, { frame }: Silhouette, { top, bottom, left, right }: LabelBox, maximum = 700, radius?: (v: number) => number): { image: Pixels; arc: number } {
   const px = 1 / 110, inset = 2 * px;
   const angle = ({ u, lean, open }: Edge, side: number, f: number) =>
     Math.asin(clamp(u + lean * (f - 0.5) + (open ? 0 : side * 1.5 * inset), -1, 1));
@@ -282,7 +282,7 @@ export function unroll(photo: Pixels, { frame }: Silhouette, { top, bottom, left
       const f = (y + (j + 0.5) / taps) / height, a = angle(left, 1, f), b = angle(right, -1, f);
       const u = Math.sin(a + (b - a) * (x + (i + 0.5) / taps) / width);
       const v = (heightAt(top, u) + inset) * (1 - f) + (heightAt(bottom, u) - inset) * f;
-      sample(photo, ...toPhoto(frame, u, v), color);
+      sample(photo, ...toPhoto(frame, radius ? u * radius(v) : u, v), color);
       for (let k = 0; k < 3; k++) sum[k] += color[k];
     }
     const p = (y * width + x) * 4;
@@ -408,14 +408,14 @@ export function cutsDrawing({ data, width, height }: Pixels) {
 }
 
 /** A label has something printed on it: a plain patch is a reflection. */
-export function isPrinted({ data, width, height }: Pixels) {
+export function isPrinted({ data, width, height }: Pixels, least = 0.015) {
   const step = Math.max(2, Math.round(width / 120)), light = (x: number, y: number) => { const p = (y * width + x) * 4; return luma(data[p], data[p + 1], data[p + 2]); };
   let count = 0, printed = 0;
   for (let y = Math.round(height * 0.1); y < height * 0.9; y += 2) for (let x = Math.round(width * 0.1); x < width * 0.9 - step; x += 2) {
     count++;
     if (Math.abs(light(x, y) - light(x + step, y)) > 18) printed++;
   }
-  return printed > count * 0.015;
+  return printed > count * least;
 }
 
 /** Whether there are lines of text or bars: many strokes in a row, while reflections on glass are few and long. */

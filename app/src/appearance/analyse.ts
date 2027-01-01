@@ -2,7 +2,7 @@
 import type { Appearance } from '../model.ts';
 import { place, sameLabel, sharpen } from './align.ts';
 import { readColours } from './colours.ts';
-import { luma, quantile } from './image.ts';
+import { clamp, luma, quantile } from './image.ts';
 import type { Pixels } from './image.ts';
 import { cutsDrawing, evenLight, findLabel, heightAt, isPrinted, isWritten, straighten, tooDark, settleBox, trim, unroll, wholeSides } from './label.ts';
 import type { Curve, LabelBox, Strip } from './label.ts';
@@ -85,15 +85,32 @@ const level = ({ v, sag }: Curve) => v - sag;
 /** Seen from the front, with the label turned to the middle. */
 const front = (arc: number) => +Math.sin(Math.min(Math.PI, arc) / 2).toFixed(4);
 
+/** Print without paper edges. On a curved body the same angle spans a different width in each row. */
+function onBody(photo: Pixels, silhouette: Silhouette, strip: Strip, scale: (v: number) => number) {
+  const { frame, widths, step, body } = silhouette;
+  const radius = (v: number) => clamp(widths[clamp(Math.round((v - frame.top) / step), 0, widths.length - 1)], 0, 1.1);
+  let from = body[0], to = body[1];
+  while (from > frame.top + step && radius(from - step) > 0.8) from -= step;
+  while (to < frame.base - step && radius(to + step) > 0.8) to += step;
+  const middle = toBottle(frame, photo.width / 2, photo.height / 2);
+  const box = findPrint(strip, [from, Math.min(to, frame.base - 0.24)], v => ({ v, sag: 0.04 * (v - middle), slope: 0 }), radius);
+  if (!box) return;
+  const top = scale(level(box.top)), bottom = scale(level(box.bottom));
+  if (bottom < 0 || top > 0.85 || top - bottom <= 0.03) return;
+  const { image, arc } = unroll(photo, silhouette, box, 700, radius);
+  if (isWritten(image) && !tooDark(image, 80)) return { image, label: { bottom, top, width: front(arc) } };
+}
+
 /**
  * `whole` shows the bottle and `close` its label; either may be missing. Shape, colours and the place of the label come
  * from the first, and the pixels of the label from the second whenever it clearly shows the same one.
  */
 export async function analyse({ whole: far, close }: { whole?: Pixels; close?: Pixels }, findBottle: (photo: Pixels) => Promise<Mask>): Promise<Analysis> {
   const result: Analysis = {}, silhouette = far && findSilhouette(far, await findBottle(far));
-  let sharp: Pixels | undefined, outlines: Outlines | undefined, oval: boolean | undefined, scale: ((v: number) => number) | undefined;
+  let sharp: Pixels | undefined, outlines: Outlines | undefined, oval: boolean | undefined, scale: ((v: number) => number) | undefined, strip: Strip | undefined;
   if (far && silhouette) {
-    const strip = straighten(far, silhouette), found = labelOf(far, silhouette, strip), box: LabelBox | undefined = found?.box;
+    strip = straighten(far, silhouette);
+    const found = labelOf(far, silhouette, strip), box: LabelBox | undefined = found?.box;
     const { frame, seen } = silhouette;
     // Seen a little from above, the front of the base hangs below its centre. One value for all: measuring it adds more error.
     const hang = 0.1, length = frame.base - hang - frame.top;
@@ -138,12 +155,27 @@ export async function analyse({ whole: far, close }: { whole?: Pixels; close?: P
   if (capsule) result.capsule = capsule;
   if (result.image) {
     const done = finish(result.image, outlines, oval);
-    if (!done) { delete result.image; delete result.label; }
+    // Sure edges can be those of a plain band. Keep even sparse print here.
+    if (!done || !isPrinted(done.image, 0.0005)) { delete result.image; delete result.label; }
     else {
       result.image = done.image;
       if (done.outline && result.label) result.label.outline = done.outline;
     }
   }
+  if (!result.image && close) {
+    const known = near && past(close, near), longer = known ?? supposed(close);
+    const [piece] = finished(inView(close, longer, straighten(close, longer), known ? near!.frame.base : longer.frame.base));
+    if (piece) {
+      const { image, arc, near: factor } = joined([piece]), tall = arc * factor * image.height / image.width;
+      const middle = far && silhouette && scale && place(image, arc, far);
+      const height = result.profile ? Math.max(...result.profile.map(([, r]) => r)) : 1 / USUAL.tall;
+      const share = Math.min(USUAL.top - 0.05, tall * height);
+      const top = middle && scale ? clamp(scale(toBottle(silhouette!.frame, ...middle)) + share / 2, share + 0.03, 0.85) : USUAL.top;
+      result.image = image;
+      result.label = { bottom: +(top - share).toFixed(4), top: +top.toFixed(4), width: front(arc * factor) };
+    }
+  }
+  if (!result.image && far && silhouette && strip && scale) Object.assign(result, onBody(far, silhouette, strip, scale));
   return result;
 }
 

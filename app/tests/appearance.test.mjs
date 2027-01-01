@@ -30,7 +30,7 @@ function print(across, down) {
   return PAPER;
 }
 
-function photograph({ label = true, oval = false, blank = false, capsule = CAPSULE, hand = false, shoulder = 'round', turned = false, scale = 1, left = 0, top = 0, width = 600, height = 800 } = {}) {
+function photograph({ label = true, oval = false, blank = false, glass = GLASS, capsule = CAPSULE, hand = false, shoulder = 'round', turned = false, scale = 1, left = 0, top = 0, width = 600, height = 800 } = {}) {
   const photo = { data: new Uint8ClampedArray(width * height * 4), width, height }, mask = { data: new Float32Array(width * height), width, height };
   for (let j = 0; j < height; j++) for (let i = 0; i < width; i++) {
     const x = left + i / scale, y = top + j / scale, u = (x - BOTTLE.x) / BOTTLE.radius, half = halfWidth(y, shoulder), noise = ((i * 7919 + j * 104729) % 7) - 3;
@@ -39,7 +39,7 @@ function photograph({ label = true, oval = false, blank = false, capsule = CAPSU
       const angle = Math.asin(Math.max(-1, Math.min(1, u)));
       const down = (y - LABEL.top) / (LABEL.bottom - LABEL.top);
       const inside = label && y > LABEL.top && y < LABEL.bottom && Math.abs(angle) < LABEL.half && (!oval || (angle / LABEL.half) ** 2 + (2 * down - 1) ** 2 < 1);
-      color = y < 190 ? capsule : !inside ? GLASS : blank ? PAPER : print(...(turned ? [(1 - angle / LABEL.half) / 2, 1 - down] : [(angle / LABEL.half + 1) / 2, down]));
+      color = y < 190 ? capsule : !inside ? glass : blank ? PAPER : print(...(turned ? [(1 - angle / LABEL.half) / 2, 1 - down] : [(angle / LABEL.half + 1) / 2, down]));
       mask.data[j * width + i] = 1;
     }
     if (hand && x > BOTTLE.x + 0.93 * BOTTLE.radius && x < 460 && y > 420 && y < 520) { color = SKIN; if (x < 400) mask.data[j * width + i] = 1; }
@@ -119,6 +119,38 @@ test('leaves out what is not there', async () => {
   assert.deepEqual(await analyse({ whole: photo }, async () => ({ ...mask, data: new Float32Array(mask.data.length) })), {});
 });
 
+test('reads ink straight on the glass from the whole bottle or the camera guide alone', async () => {
+  for (const close of [false, true]) {
+    const { photo, mask } = photograph({ label: false, ...close && { scale: 3, left: 190, top: 315, width: 660, height: 810 } });
+    const scale = close ? 3 : 1, centre = photo.width / 2, start = close ? 200 : 400;
+    for (let y = 0; y < 120 * scale; y++) for (let x = 0; x < 96 * scale; x++) {
+      if (y % (24 * scale) < 12 * scale && x % (8 * scale) < 4 * scale) photo.data.set(PAPER, ((start + y) * photo.width + centre - 48 * scale + x) * 4);
+    }
+    if (close) mask.data.fill(0);
+    const { image, label } = await analyse(close ? { close: photo } : { whole: photo }, async () => mask);
+    assert.ok(image && label);
+    near(at(image, 0.5, 0.5), GLASS);
+    assert.ok(image.data.some((value, i) => i % 4 === 0 && value > 200));
+    if (!close) {
+      share(label.top, (BOTTLE.base - start) / tall);
+      share(label.bottom, (BOTTLE.base - start - 120) / tall);
+      share(label.width, 0.6, 0.1);
+    }
+  }
+});
+
+test('reads plain bodies without paper and leaves clear glass alone', async () => {
+  for (const glass of [[16, 16, 18], [32, 112, 55], [125, 68, 37], [25, 82, 147], WALL, [220, 224, 225]]) {
+    const { photo, mask } = photograph({ label: false, glass });
+    const look = await analyse({ whole: photo }, async () => mask);
+    assert.ok(look.profile);
+    assert.equal(look.label, undefined);
+    assert.equal(look.image, undefined);
+    if (glass === WALL || glass[0] > 200) assert.equal(look.glass, undefined);
+    else near([1, 3, 5].map(i => parseInt(look.glass.slice(i, i + 2), 16)), glass, 10);
+  }
+});
+
 test('evens the light of the paper and cuts glass, not text', () => {
   const width = 300, height = 200, label = { data: new Uint8ClampedArray(width * height * 4).fill(255), width, height };
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
@@ -166,9 +198,14 @@ test('a four-sided label has no outline', async () => {
   assert.equal((await analyse({ whole: photo }, async () => mask)).label.outline, undefined);
 });
 
-test('a plain patch with a shape is a reflection, not a label', async () => {
-  const { photo, mask } = photograph({ oval: true, blank: true });
-  assert.equal((await analyse({ whole: photo }, async () => mask)).label, undefined);
+test('a plain patch or an empty guide gives no label', async () => {
+  for (const oval of [true, false]) {
+    const { photo, mask } = photograph({ oval, blank: true });
+    assert.equal((await analyse({ whole: photo }, async () => mask)).label, undefined);
+  }
+  const { photo, mask } = photograph({ label: false, scale: 3, left: 190, top: 315, width: 660, height: 810 });
+  mask.data.fill(0);
+  assert.equal((await analyse({ close: photo }, async () => mask)).label, undefined);
 });
 
 test('with its top out of the photo, the capsule is read from what is seen of the neck', async () => {

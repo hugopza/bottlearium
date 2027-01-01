@@ -1,4 +1,4 @@
-import { look } from './look.js'
+import { look, photographed } from './look.js'
 
 // Original line drawings, in a 100 x 40 box.
 const ART = {
@@ -44,6 +44,7 @@ export function isLabel(bytes) {
 
 // Drawn in millimetres, so nothing is stretched once it wraps the bottle. behind: the label of the back, only ever a real one.
 export function drawLabel(c, b, x, y, S, image, T = S, behind = false) {
+  if (!behind && !image && photographed(b)) return
   const l = look(b), f = l.f, { label, span, outline } = behind ? l.back : { label: f.label, span: f.span, outline: l.outline }, w = f.square > 2 ? 72 : span * f.r * 1000, h = (label[1] - label[0]) * 1000
   c.save(); c.translate(x, y); c.scale(S / w, T / h); c.beginPath(); c.rect(0, 0, w, h); c.clip()
   if (image) {

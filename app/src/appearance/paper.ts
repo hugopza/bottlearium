@@ -13,13 +13,14 @@ export type Bend = (v: number) => Curve;
 /** One or two levels of paper; `cut` when it goes on past the end of the photo. */
 export type Band = { box: LabelBox; cut: { top: boolean; bottom: boolean } };
 
-function rowsOf(strip: Strip, [from, to]: [number, number], bend: Bend, step = ROW, each = 1) {
+function rowsOf(strip: Strip, [from, to]: [number, number], bend: Bend, step = ROW, each = 1, radius?: (v: number) => number) {
   const count = Math.max(1, Math.floor((to - from) / step)), columns = Math.ceil(COLUMNS / each), out = new Float32Array(count * columns * 3);
   for (let y = 0; y < count; y++) {
     const curve = bend(from + (y + 0.5) * step);
     for (let i = 0; i < columns; i++) {
-      const u = columnAt(i * each), x = Math.round((u + (strip.width - 1) / 2 / strip.scale) * strip.scale);
-      const at = clamp(Math.round((heightAt(curve, u) - strip.top) * strip.scale), 0, strip.height - 1);
+      const u = columnAt(i * each), v = heightAt(curve, u), across = radius ? u * radius(v) : u;
+      const x = Math.round((across + (strip.width - 1) / 2 / strip.scale) * strip.scale);
+      const at = clamp(Math.round((v - strip.top) * strip.scale), 0, strip.height - 1);
       for (let k = 0; k < 3; k++) out[(y * columns + i) * 3 + k] = strip.data[(at * strip.width + x) * 3 + k];
     }
   }
@@ -170,12 +171,12 @@ export function findPaper(strip: Strip, seen: [number, number], bend: Bend): Ban
 }
 
 /** Where there is print of any kind, such as white letters right on the glass: no more than what has strokes, and nothing without them. */
-export function findPrint(strip: Strip, seen: [number, number], bend: Bend): LabelBox | undefined {
-  const { data, count, columns } = rowsOf(strip, seen, bend), at = (y: number, i: number) => { const p = (y * columns + i) * 3; return luma(data[p], data[p + 1], data[p + 2]); };
+export function findPrint(strip: Strip, seen: [number, number], bend: Bend, radius?: (v: number) => number): LabelBox | undefined {
+  const { data, count, columns } = rowsOf(strip, seen, bend, ROW, 1, radius), at = (y: number, i: number) => { const p = (y * columns + i) * 3; return luma(data[p], data[p + 1], data[p + 2]); };
   const edge = (i: number) => i > 4 && i < columns - 7;
-  const strokes = (read: (i: number) => number, from: number, to: number) => {
+  const strokes = (read: (i: number) => number, from: number, to: number, contrast = 16) => {
     const places: number[] = [];
-    for (let i = from, last = 0; i < to; i++) { const change = read(i + 2) - read(i); if (Math.abs(change) > 16 && Math.sign(change) !== last) { places.push(i); last = Math.sign(change); } }
+    for (let i = from, last = 0; i < to; i++) { const change = read(i + 2) - read(i); if (Math.abs(change) > contrast && Math.sign(change) !== last) { places.push(i); last = Math.sign(change); } }
     return places;
   };
   const found = Array.from({ length: count }, (_, y) => strokes((i) => at(y, i), 5, columns - 7).filter(edge));
@@ -183,7 +184,9 @@ export function findPrint(strip: Strip, seen: [number, number], bend: Bend): Lab
   // The longest stretch without a long pause.
   let best: number[] = [], run: number[] = [];
   for (const y of rows) { if (run.length && y - run.at(-1)! > 14) run = []; run.push(y); if (run.length > best.length) best = run; }
-  if (best.length < 12 || best.length < (best.at(-1)! - best[0]) * 0.25) return;
+  if (best.length < (radius ? 6 : 12) || best.length < (best.at(-1)! - best[0]) * 0.25) return;
+  // From further away, a rough glaze and the reflections along the sides can look like faint writing.
+  if (radius && best.filter(y => strokes(i => at(y, i), 14, columns - 16, 40).length >= 8).length < 4) return;
   const places = best.flatMap((y) => found[y]), left = clamp(quantile(places, 0.004) - 4, 0, columns - 1), right = clamp(quantile(places, 0.996) + 6, 0, columns - 1);
   if (right - left < columns * 0.25) return;
   const height = (y: number) => bend(seen[0] + clamp(y, 0, count) * ROW), side = (i: number) => ({ u: columnAt(Math.round(i)), lean: 0, open: i < 2 || i > columns - 3 });

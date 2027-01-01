@@ -54,7 +54,8 @@ export async function createLive(bottle, wanted = () => true) {
       turning.add(mesh); return keep({ dispose() { turning.remove(mesh); geometry.dispose(); map.dispose(); mesh.material.dispose() } })
     }
     const { back: behind, ...shapes } = parts(l, 96, true); for (const g of Object.values(shapes)) keep(g)
-    await paper(shapes.label, f, l.image); let back = l.back && await paper(behind, l.back, l.back.image, true); if (!back) behind?.dispose()
+    if (shapes.label) await paper(shapes.label, f, l.image)
+    let back = l.back && await paper(behind, l.back, l.back.image, true); if (!back) behind?.dispose()
     if (l.foil && !square) {
       const c = document.createElement('canvas'), image = l.foil.neck?.blob && await openLabel(l.foil.neck.blob).catch(() => undefined), r = relief(); c.width = 512; c.height = 1024
       paintFoil(c.getContext('2d', { willReadFrequently: true }), l, image, 512, 1024); image?.close?.()

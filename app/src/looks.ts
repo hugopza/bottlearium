@@ -204,17 +204,22 @@ async function findPair(store: CollectionStore, onReady: () => Promise<void>) {
 }
 
 const FRESH = 'bottlearium-looks-2', BEFORE = '2027-01-02';
-/** Once on each device: bottles from when outlines and corks were read worse. A reading that finds less than before is left out. */
+/** Once on each device: old outlines and corks, and another chance for fronts missed by the edge reader. */
 async function readAfresh(store: CollectionStore, onReady: () => Promise<void>) {
   let done: string[];
   try { done = JSON.parse(localStorage.getItem(FRESH) ?? '[]'); } catch { return false; }
-  const one = (await store.snapshot()).bottles.map(({ bottle }) => bottle).find(({ id, addedAt, photo, appearance }) => addedAt < BEFORE && photo && appearance && !done.includes(id));
+  const mark = ({ id, appearance }: Bottle) => appearance?.label ? id : `front-${id}`;
+  const one = (await store.snapshot()).bottles.map(({ bottle }) => bottle).find(b =>
+    b.addedAt < BEFORE && b.appearance && (b.photo || (!b.appearance.label && b.labels?.front)) && !done.includes(mark(b)));
   if (!one) return false;
   const photos = { front: one.labels?.front, whole: one.photo }, key = `fresh-${keyOf(photos)}`, had = one.appearance!;
   const look = (await patiently(key, () => lookOf(photos)))?.value;
   forgetCount(key);
-  if (look?.profile && (look.label || !had.label)) { await store.setAppearance(one, had.backLabel ? { ...look, backLabel: had.backLabel } : look); await onReady(); }
-  localStorage.setItem(FRESH, JSON.stringify([...done, one.id]));
+  if (look && (had.label ? look.profile && look.label : look.label || look.glass || look.profile)) {
+    await store.setAppearance(one, had.label ? { ...look, ...(had.backLabel && { backLabel: had.backLabel }) } : { ...had, ...look });
+    await onReady();
+  }
+  localStorage.setItem(FRESH, JSON.stringify([...new Set([...done, one.id, mark(one)])]));
   return true;
 }
 

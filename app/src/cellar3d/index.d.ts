@@ -21,7 +21,7 @@ export type CellarBottle = {
   category?: CellarCategory;
   /** Defaults to the usual shape of the category. */
   shape?: CellarShape;
-  /** Fictional bottle: gets a made-up label with its name. Any other one shows plain paper until its real label is there. */
+  /** Fictional bottles get a made-up label. Only bottles without photos get plain paper. */
   example?: boolean;
   /** Flat picture of the label only. */
   label?: Blob | string;

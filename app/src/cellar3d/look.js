@@ -39,7 +39,10 @@ function sealed(family, { profile, neck }) {
 // With the foil gone, what was taken for the capsule is the glass of the neck.
 const likeGlass = ({ glass, capsule }) => !isColor(capsule) || isColor(glass) && Math.hypot(...[1, 3, 5].map(i => parseInt(glass.slice(i, i + 2), 16) - parseInt(capsule.slice(i, i + 2), 16))) < 70
 
-// What was read from the real bottle goes over the family: every part that is missing stays as it was.
+// Only bottles without photos and the examples get paper of our own.
+export const photographed = b => !!b.appearance && !b.example
+
+// What was read from the real bottle goes over the family.
 export function look(b) {
   const k = Object.hasOwn(KIND, b.category) ? KIND[b.category] : KIND.other, h = hash(b.name + 713947), pick = (a, n) => a[(h >>> n) % a.length]
   const shape = Object.hasOwn(SHAPES, b.shape) ? b.shape : k.shape, [paper, ink] = pick(PAPER, 3), real = b.appearance ?? {}, base = sparkles(b, shape) ? sealed(SHAPES[shape], real) : fitted(SHAPES[shape], real.profile)
@@ -50,7 +53,10 @@ export function look(b) {
     if (b.category !== 'beer' && (r > 2.5 * g && light > .012 || Math.min(...c) > .6 * most && light > .2)) { const warm = r > 2.5 * g, w = warm ? (m => [m, Math.max(g * m / r, .17 * m), Math.max(u * m / r, .01 * m)])(r < .14 ? r : Math.max(.14, .5 * r)) : c   // light from behind shows amber wine redder than it is
       l.clear = true; l.soak = w.map(v => -Math.log(Math.min(.97, 1.05 * v * (v / most) ** .3)) * (warm ? 1.6 : 1) / (2.4 * f.r)); l.liquid = real.glass; l.rich = warm ? .95 : 1.3
     }
-    else { l.clear = false; l.glass = c; l.soak = light > .03 ? [1.5, 3, 14] : k.clear ? [70, 200, 180] : k.soak }
+    else { l.clear = false; l.glass = c; l.soak = photographed(b) && u > g * 1.15 && u > r ? KIND.vodka.soak : light > .03 ? [1.5, 3, 14] : k.clear ? [70, 200, 180] : k.soak }
+  } else if (photographed(b) && k === KIND.other && f.side) {
+    // Neither the photo nor the category gives the drink a tint.
+    l.soak = KIND.vodka.soak; l.liquid = KIND.vodka.liquid
   }
   if (isColor(real.capsule)) { l.cap = real.capsule; l.metal = shines(real.capsule) }
   const from = real.capsuleFrom * f.h
@@ -66,7 +72,9 @@ export function look(b) {
   const put = p => p?.blob && p.top - p.bottom > .03 && p.bottom >= 0 && p.top <= 1 && p.width > .1 ? {
     label: [p.bottom * f.h, Math.min(p.top * f.h, f.shoulder + .3 * (f.neckAt - f.shoulder))], image: p.blob, outline: Array.isArray(p.outline) && p.outline.length ? p.outline : undefined,
     span: f.square > 2 ? 1.5 * Math.min(1, p.width) : 2 * Math.asin(Math.min(.985, p.width)) } : undefined
-  const front = put(real.label), back = b.example ? undefined : put(real.backLabel); if (back) l.back = back
+  const front = real.label?.blob?.size && put(real.label), back = b.example ? undefined : put(real.backLabel); if (back) l.back = back
+  // Keep the family's dimensions for the shoulder and zoom even when there is no label.
+  if (!front && !b.label && photographed(b)) l.noFront = true
   if (front) { f.label = front.label; f.span = front.span; l.image = front.image; if (front.outline) l.outline = front.outline }
   else if (f.side) { const [a, z] = SHAPES[shape].label, tall = Math.min(z, f.shoulder - .008); f.label = [Math.min(a, tall - .05), tall] }
   return l

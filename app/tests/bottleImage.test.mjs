@@ -87,14 +87,22 @@ test('the examples come drawn as small files', () => {
   for (const view of [...exampleBottles, ...examplePeople.flatMap(p => p.bottles)]) assert.ok(READY.has(readyName(keyOf(toDrawing(view)))), `${view.product.name} is not drawn yet`)
 })
 
-test('only the examples get an invented label; a bottle of the user shows plain paper or the real one', () => {
+test('only examples get an invented label and only bottles without photos get plain paper', () => {
   const written = b => {
     const done = [], c = new Proxy({}, { get: (_, k) => k === 'measureText' ? () => ({ width: 1 }) : (...a) => { done.push(k === 'fillText' ? a[0] : k) }, set: () => true })
     drawLabel(c, b, 0, 0, 256, b.appearance?.label && {}); return done
   }
-  const mine = { ...exampleBottles[0], bottle: { id: 'mine', variantId: 'v', addedAt: '' } }, look = written(toDrawing(mine))
+  const mine = { ...exampleBottles[0], bottle: { id: 'mine', variantId: 'v', addedAt: '' } }, plain = written(toDrawing(mine))
   assert.ok(written(toDrawing(exampleBottles[0])).includes(mine.product.name))
-  for (const used of ['stroke', 'strokeRect', 'drawImage', mine.product.name]) assert.ok(!look.includes(used), used)
+  assert.ok(plain.includes('fillRect'))
+  for (const appearance of [{}, { profile }, { backLabel: label }]) {
+    const read = bottle(appearance)
+    assert.deepEqual(written(read), [])
+    assert.equal(outline(read).label.height, 0)
+    assert.equal(parts(look(read), 16, true).label, undefined)
+    assert.notEqual(keyOf(read), keyOf(bottle()))
+  }
+  for (const used of ['stroke', 'strokeRect', 'drawImage', mine.product.name]) assert.ok(!plain.includes(used), used)
   const real = written(toDrawing({ ...mine, bottle: { ...mine.bottle, appearance: { label } } })); assert.ok(real.includes('drawImage') && !real.includes(mine.product.name))
   assert.notEqual(keyOf(toDrawing(mine)), keyOf(toDrawing(exampleBottles[0])))
 })
