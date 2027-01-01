@@ -1131,3 +1131,25 @@ test('a form that was open saves the pictures as they are stored, not its old ho
   assert.ok(saved.bottle.photo.blob.size > 0);
   store.close();
 });
+
+test('the foil of a sparkling wine stays on its device when the account changes the text, until the top changes', async () => {
+  const account = await d.person('foil'), a = await device(account), b = await device(account), view = bottle('Escumós');
+  const neck = { ...image(), bottom: 0.7, top: 1, edge: [0.7, 0.7], colours: [[0.7, '#c0a050'], [1, '#c0a050']] };
+  view.bottle.appearance = { capsule: '#c0a050', capsuleFrom: 0.71234567, glass: '#102010' };
+  await a.store.saveBottle(view);
+  const first = (await a.store.snapshot()).bottles.find(({ bottle: { id } }) => id === view.bottle.id);
+  await a.store.setAppearance(first.bottle, { ...view.bottle.appearance, neck });
+  await a.run(); await b.run();
+  const find = async (device) => (await device.store.snapshot()).bottles.find(({ bottle: { id } }) => id === view.bottle.id);
+  const there = await find(b);
+  assert.equal(there.bottle.appearance.neck, undefined);
+  await b.store.saveBottle({ ...there, product: { ...there.product, name: 'Altre nom' } });
+  await b.run(); await a.run();
+  const here = await find(a);
+  assert.equal(here.product.name, 'Altre nom');
+  assert.equal(here.bottle.appearance.neck?.id, neck.id);
+  await b.store.saveBottle({ ...await find(b), bottle: { ...(await find(b)).bottle, appearance: { ...there.bottle.appearance, capsule: '#202020' } } });
+  await b.run(); await a.run();
+  assert.equal((await find(a)).bottle.appearance.neck, undefined);
+  a.close(); b.close();
+});

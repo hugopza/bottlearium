@@ -196,7 +196,7 @@ export class CollectionStore {
     return this.transact(['bottles'], 'readwrite', async (transaction) => {
       const store = transaction.objectStore('bottles');
       const bottle: Bottle | undefined = await request(store.get(from.id));
-      if (bottle && samePictures(bottle, from)) store.put(withBack({ ...bottle, appearance, backRead: undefined }));
+      if (bottle && samePictures(bottle, from)) store.put(withBack({ ...bottle, appearance, backRead: appearance.backLabel ? bottle.backRead : undefined }));
     });
   }
 

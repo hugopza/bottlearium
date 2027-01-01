@@ -101,7 +101,7 @@ async function work() {
       if (!blob && !links.has(key)) {
         if (isOpening()) { close(); await opened() }
         if (failures > 2) { queue.delete(key); for (const give of job.wants) give(); continue }   // no WebGL here: silhouettes stay
-        try { artist ??= await start(); blob = await artist.draw(job.bottle); failures = 0; drawn.push({ key, blob }); if (drawn.length > 11) { void save(drawn); drawn = [] } }
+        try { artist ??= await start(); blob = await artist.draw(job.bottle); failures = 0; if (!artist.unlabelled) drawn.push({ key, blob }); if (drawn.length > 11) { void save(drawn); drawn = [] } }
         catch { failures++; close(); continue }
       }
       const l = link(key, blob); queue.delete(key); for (const give of job.wants) give(l)
