@@ -8,6 +8,7 @@ import { BackLink, BottleArt, BottleLink, ConfirmAction, Icon, Location, Photos 
 import { PlaceCard } from './place/PlaceMap.tsx';
 import type { Person } from './social/api.ts';
 import { useSession } from './social/context.ts';
+import { SharedMemory } from './social/Gathering.tsx';
 import { normalize } from './social/format.ts';
 import { goBack } from './social/nav.ts';
 import { Empty, FavoriteButton, PageHead, personHref, Status } from './social/parts.tsx';
@@ -189,6 +190,7 @@ export function MemoryDetails({ memory, view, publication, store, refresh }: {
       {(publication || pending) && <button className="button secondary" disabled={busy}
         onClick={() => void run(() => store.withdraw(memory.id))}>{publication ? 'Retira la publicació' : 'Cancel·la la publicació'}</button>}
     </div>
+    {account?.api && <SharedMemory key={memory.id} memory={memory.id} />}
     {error && <p role="alert">{error}</p>}
     {!busy && <ConfirmAction label="Elimina el record" question="Vols eliminar el record i la seva publicació, si n’hi ha?"
       onConfirm={() => void run(() => store.deleteMemory(memory.id), `#/ampolla/${view.bottle.id}`)} />}

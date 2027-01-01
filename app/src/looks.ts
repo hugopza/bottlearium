@@ -225,6 +225,24 @@ async function readAfresh(store: CollectionStore, onReady: () => Promise<void>) 
 
 let filling = false;
 
+/** A scan can be saved before either label is ready. Finish that bottle before sending its invitations. */
+export async function finishSharedLook(store: CollectionStore, memoryId: string) {
+  const { bottles, memories } = await store.snapshot();
+  const id = memories.find((memory) => memory.id === memoryId)?.bottleId;
+  const view = bottles.find(({ bottle }) => bottle.id === id);
+  if (!view) return;
+  const { bottle } = view;
+  let look = bottle.appearance;
+  if (isBeingRead(view)) {
+    look = await lookOf({ front: bottle.labels?.front, whole: bottle.photo });
+    await store.setAppearance(bottle, look);
+  }
+  const back = bottle.labels?.back;
+  if (back && lacksBack({ ...view, bottle: { ...bottle, appearance: look } })) {
+    await store.setBackLabel(bottle, await backOf(back, look));
+  }
+}
+
 /** Reads the saved bottles that still lack their look, one by one, and tells when each is ready. Labels behind come last. */
 export async function fillLooks(store: CollectionStore, onReady: () => Promise<void>) {
   if (filling) return;

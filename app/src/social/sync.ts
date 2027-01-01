@@ -550,6 +550,17 @@ export async function openBase(person: string | null, name = person ? `bottleari
 
   return {
     person, store,
+    /** A sync can succeed while an invalid edit stays local. Never invite someone to the old version. */
+    syncedMemory: (id: string) => exclusive(async () => {
+      await recover();
+      const { memories } = await readState(), memory = memories.get(id);
+      if (!memory) return false;
+      const entries = await readEntries();
+      return [id, memory.bottleId].every((key) => {
+        const entry = entries.get(key);
+        return Boolean(entry?.revision && !entry.dirty && !entry.removed);
+      });
+    }),
     /** The only way to take a photo away: from a bottle or a memory, by id. Call it before saving the rest of the form. */
     removePhotos: (id: string, ids: string[]) => change(async ({ bottles, aliases }) => {
       const item = aliases.get(id) ?? id;

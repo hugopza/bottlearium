@@ -113,6 +113,8 @@ export const PostCard = memo(function PostCard({ post, full, onGone, onComments,
     </div>
     <div className="post-copy">
       <Heading>{full ? title : <a href={href}>{title}</a>}</Heading>
+      {post.companions && post.companions.length > 0 && <p className="companions muted">amb {post.companions.map(({ id, handle }, index) =>
+        <span key={id}>{index > 0 && ', '}<a href={personHref(handle)}>@{handle}</a></span>)}</p>}
       {post.comment && <p className="comment">{post.comment}</p>}
       <p className="post-wine">{post.title && <a href={bottleHref}>{name}</a>}
         {about && <small aria-label={post.rating ? `${product.origin ? `${product.origin}, ` : ''}${formatRating(post.rating)} de 5` : undefined}

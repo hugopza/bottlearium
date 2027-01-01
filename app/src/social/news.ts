@@ -59,8 +59,9 @@ export function useNews() {
 
 const count = (value: number, word: { one: string; many: string }) => value > 99 ? `més de 99 ${word.many}` : plural(value, word);
 
-export function bellLabel({ requests, activity }: News = { requests: 0, activity: 0 }) {
+export function bellLabel({ requests, activity, invitations }: News = { requests: 0, activity: 0 }) {
   const parts = [
+    ...(invitations ? [count(invitations, { one: 'invitació pendent', many: 'invitacions pendents' })] : []),
     ...(requests ? [count(requests, { one: 'sol·licitud pendent', many: 'sol·licituds pendents' })] : []),
     ...(activity ? [count(activity, { one: 'novetat', many: 'novetats' })] : []),
   ];

@@ -1,0 +1,21 @@
+.tasters { min-width: 0; overflow-wrap: anywhere; }
+.tasters summary small { margin-inline: auto 12px; font-variant-numeric: tabular-nums; }
+.tasters + small { display: block; margin-top: 8px; }
+.tasters .people { display: grid; gap: 6px; color: var(--green); font-size: .92rem; }
+.mutuals { display: grid; gap: 10px; }
+.mutuals .search { min-width: 0; }
+.taster-options { max-height: 224px; overflow-y: auto; overscroll-behavior: contain; }
+.taster-options label { min-height: 56px; gap: 10px; cursor: pointer; }
+.taster-options label + label { border-top: 1px solid var(--line); }
+.taster-options .person-copy { flex: 1; min-width: 0; }
+.taster-options input { margin-inline: 0 6px; flex: none; cursor: pointer; }
+.taster-options label:has(:checked) { color: var(--green); }
+.taster-options label:has(:disabled), .taster-options :disabled { opacity: .6; cursor: default; }
+.gathering { padding-top: 16px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.gathering article { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding-block: 10px 14px; }
+.gathering article + article { border-top: 1px solid var(--line); }
+.gathering header, .gathering header a { display: flex; align-items: center; gap: 10px; }
+.gathering header a { flex: 1; min-width: 0; min-height: 44px; }
+.gathering header > button { margin-right: -10px; color: var(--muted); }
+.gathering .sheet button { overflow-wrap: anywhere; }
+.companions a { color: var(--green); font-weight: 600; }

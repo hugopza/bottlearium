@@ -27,6 +27,7 @@ export type Person = PersonRef & {
 export type Post = {
   id: string;
   author: PersonRef;
+  companions?: PersonRef[];
   bottle: BottleView;
   title: string;
   comment: string;
@@ -57,7 +58,19 @@ export type Activity = { id: string; at: string } & (
 /** Enough to recognise the post: its photo or, without one, its bottle. */
 export type ActivityPost = { id: string; title: string; picture?: Picture; bottle?: BottleView };
 /** How many people wait for an answer and how much activity is unseen. 100 means more than 99. */
-export type News = { requests: number; activity: number };
+export type News = { requests: number; activity: number; invitations?: number };
+
+export type Invitation = {
+  id: string; person: PersonRef; bottle: BottleView; revision: number;
+  labels: Partial<Record<'label' | 'backLabel', string>>;
+};
+export type Contribution = {
+  id: string; person: PersonRef; title: string; comment: string; date: string;
+  where?: PublicPlace; rating?: number; photos: Picture[];
+};
+export type Gathering = {
+  host: boolean; members: Contribution[]; pending: { id: string; person: PersonRef }[];
+};
 
 export type Page<T> = { items: T[]; next?: string };
 
@@ -90,6 +103,14 @@ export interface SocialApi {
   unfollow(personId: string): Promise<void>;
   requests(): Promise<Person[]>;
   answerRequest(personId: string, accept: boolean): Promise<void>;
+  /** Available only with an account. Each participant edits an ordinary memory of their own. */
+  mutuals?(query: string): Promise<PersonRef[]>;
+  inviteTaster?(memory: string, person: string, request: string): Promise<string>;
+  invitations?(): Promise<Invitation[]>;
+  answerInvitation?(invitation: Invitation, accept: boolean): Promise<string | null>;
+  gathering?(memory: string, withPhotos?: boolean): Promise<Gathering | null>;
+  removeTaster?(memory: string, invitation: string): Promise<void>;
+  leaveGathering?(memory: string): Promise<void>;
   /** Likes (together for each post), comments, new followers and accepted requests, newest first. Never the user's own. */
   activity(after?: string): Promise<Page<Activity>>;
   news(): Promise<News>;

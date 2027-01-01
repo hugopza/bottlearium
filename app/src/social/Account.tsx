@@ -60,6 +60,7 @@ const waitingFor = (target?: Base) => withGuest(async (guest): Promise<Waiting |
 /** The network of the person on the screen. Their favourites go through their collection, like the rest of it. */
 function networkOf(base: Base): SocialApi {
   const ask = (name: string) => async (...values: unknown[]) => {
+    if (session.person() !== base.person) throw new SessionError('otherPerson');
     try { return await session.ask((api) => (api[name as keyof SocialApi] as (...values: unknown[]) => Promise<unknown>)(...values)); }
     catch (error) { throw problemOf(error) === 'handleTaken' ? new HandleTakenError() : error; }
   };
@@ -154,6 +155,7 @@ export default function AccountGate({ children }: { children: (account: AccountP
     const { base, sync } = opened;
     return {
       store: base.store, removePhotos: base.removePhotos, api: sync && networkOf(base), watch: (refresh) => sync?.watch(refresh),
+      sync: sync && (async (id) => await sync.now() && base.syncedMemory(id)),
       page(id) {
         if (!sync) return id === 'compte' ? <Login onGuest={() => goBack('#/perfil')} /> : undefined;
         if (id === 'compte') return <AccountPage base={base} sync={sync} />;

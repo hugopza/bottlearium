@@ -3,6 +3,12 @@
 .bell i { position: absolute; top: 9px; right: 10px; width: 10px; height: 10px; border: 2px solid var(--paper); border-radius: 50%; background: #b3392f; }
 .activity-retry { margin-top: 12px; }
 .waiting-people { margin-bottom: 22px; }
+.invitation { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; padding-block: 12px; overflow-wrap: anywhere; }
+.invitation + .invitation { border-top: 1px solid var(--line); }
+.invitation p { margin: 0 0 6px; font-size: .96rem; }
+.invitation small { display: block; line-height: 1.4; }
+.invitation .actions { margin: 12px 0 0; gap: 8px; }
+.invitation .button { padding-inline: 14px; }
 .activity { list-style: none; margin: 0; padding: 0; }
 .activity li { display: flex; align-items: center; gap: 10px; }
 .activity li > a { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; min-height: 70px; padding-block: 10px; }

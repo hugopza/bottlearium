@@ -57,6 +57,7 @@ type PersonRow = RefRow & {
   bottles: number; followers: number; following: number; preview: BottleRow[];
 };
 type PostRow = {
+  companions?: RefRow[];
   id: string; author: RefRow; bottle: BottleRow; title: string; comment: string; location: string | null; date: string;
   /** The place in parts. Without `exact`, `lat` and `lon` unless the author shares exactly where. */
   region: string | null; exact: string | null; lat: number | null; lon: number | null;
@@ -175,7 +176,7 @@ export function cleanAppearance({ profile, glass, capsule, capsuleFrom, ...label
 const storageStatus = (error: object) => Number(('statusCode' in error && error.statusCode) || ('status' in error && error.status) || 0);
 
 /** Like publicPlace, which is what the same post shows without a server. */
-function toPlace({ region, exact, lat, lon }: PostRow): PublicPlace | undefined {
+function toPlace({ region, exact, lat, lon }: Pick<PostRow, 'region' | 'exact' | 'lat' | 'lon'>): PublicPlace | undefined {
   const point = pointOf({ lat, lon });
   return region || exact || point ? { ...(region && { region }), ...(exact && { exact }), ...(point && { point }) } : undefined;
 }
@@ -257,6 +258,7 @@ export function createServer(client: SupabaseClient, me: string, shrink = shrink
       id: row.id, author: toRef(row.author, link), bottle: await toView(row.bottle, row.author.id), title: row.title, comment: row.comment,
       location: row.location ?? undefined, where: toPlace(row), date: row.date, publishedAt: row.publishedAt, rating: row.rating ?? undefined,
       photos: row.photoIds.flatMap((id) => link(filePath(row.author.id, id)) ?? []),
+      companions: row.companions?.map((row) => toRef(row, link)),
       likes: row.likes, liked: row.liked, saved: row.saved, comments: row.comments,
     })));
   }
@@ -361,6 +363,64 @@ export function createServer(client: SupabaseClient, me: string, shrink = shrink
     async unfollow(person) { await call('unfollow_person', { person }); },
     async requests() { return toPeople(await call('get_requests')); },
     async answerRequest(person, accept) { await call('answer_request', { person, accept }); },
+    async mutuals(query) {
+      const rows = await call<RefRow[]>('get_mutuals', { query: cleanHandle(query) });
+      const link = await sign(avatarPaths(rows));
+      return rows.map((row) => toRef(row, link));
+    },
+    inviteTaster: (memory, person, request) => call('invite_taster', { memory, person, request }),
+    async invitations() {
+      const rows = await call<{ id: string; person: RefRow; bottle: BottleRow; revision: number }[]>('get_invitations');
+      const link = await sign(avatarPaths(rows.map(({ person }) => person)));
+      return Promise.all(rows.map(async ({ id, person, bottle, revision }) => ({
+        id, person: toRef(person, link), revision,
+        // Fetch the two crops only on acceptance, even for a long list of invitations.
+        bottle: await toView({ ...bottle, appearance: null }, person.id),
+        labels: { label: bottle.appearance?.label?.id, backLabel: bottle.appearance?.backLabel?.id },
+      })));
+    },
+    async answerInvitation(invitation, accept) {
+      const labels: Record<string, { source: string; id: string }> = {};
+      const answer = () => call<string | null>('answer_invitation', { invitation: invitation.id, accept, labels,
+        bottle: invitation.bottle.bottle.id, revision: String(invitation.revision) });
+      // Repeated answers and an existing drawing need no copies at all.
+      try { return await answer(); }
+      catch (error) {
+        if (!accept || !(error instanceof ServerError) || error.message !== 'label_missing') throw error;
+      }
+      for (const side of labelSides) {
+        const source = invitation.labels[side];
+        if (!source) continue;
+        const blob = await readLabel(filePath(invitation.person.id, source));
+        if (!blob) throw new ServerError('label_missing');
+        const id = crypto.randomUUID();
+        await upload('labels', filePath(me, id), blob);
+        labels[side] = { source, id };
+      }
+      return answer();
+    },
+    async gathering(memory, withPhotos = true) {
+      type Entry = { id: string; person: RefRow };
+      type Member = Entry & Pick<PostRow, 'title' | 'comment' | 'date' | 'region' | 'exact' | 'lat' | 'lon' | 'rating' | 'photoIds'>;
+      const row = await call<{ host: boolean; members: Member[]; pending: Entry[] } | null>('get_gathering', { memory });
+      if (!row) return null;
+      const link = await sign(avatarPaths([...row.members, ...row.pending].map(({ person }) => person)));
+      const entry = ({ id, person }: Entry) => ({ id, person: toRef(person, link) });
+      // Private group photos never enter the cache of signed post URLs. Storage checks membership on each request.
+      const members = [];
+      for (const member of row.members) {
+        const photos: Blob[] = [];
+        if (withPhotos) for (const id of member.photoIds) {
+          const { data } = await client.storage.from('photos').download(filePath(member.person.id, id));
+          if (data) photos.push(data);
+        }
+        members.push({ ...entry(member), title: member.title, date: member.date, comment: member.comment,
+          where: toPlace(member), rating: member.rating ?? undefined, photos });
+      }
+      return { host: row.host, pending: row.pending.map(entry), members };
+    },
+    async removeTaster(memory, invitation) { await call('remove_taster', { memory, invitation }); },
+    async leaveGathering(memory) { await call('leave_gathering', { memory }); },
     activity: (after) => page('get_activity', { after }, toActivity),
     news: () => call<News>('get_news'),
     async seeActivity(until) { await call('see_activity', { until }); },

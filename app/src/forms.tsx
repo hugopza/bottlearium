@@ -11,12 +11,14 @@ import { closeDraft, openDraft } from './drafts.ts';
 import type { Collection } from './pages.tsx';
 import { Camera } from './Camera.tsx';
 import { BottleImage } from './BottleImage.tsx';
-import { holdLooks, useLook } from './looks.ts';
+import { finishSharedLook, holdLooks, useLook } from './looks.ts';
 import { cleanPhoto } from './photos.ts';
 import type { ScanKind, ScanPhotos } from './photos.ts';
 import { EditScanStrip, ScanStrip } from './ScanPhotos.tsx';
 import { useLabelReading } from './useLabelReading.ts';
 import { useSession } from './social/context.ts';
+import type { PersonRef } from './social/api.ts';
+import { Tasters } from './social/Gathering.tsx';
 import type { LabelDraft } from './useLabelReading.ts';
 import { meaning, words } from './social/words.ts';
 
@@ -27,7 +29,7 @@ function field(data: FormData, name: string) {
   return String(data.get(name) ?? '').trim();
 }
 
-type RecordDraft = { memory: Memory; sharing: Sharing; share: boolean };
+type RecordDraft = { memory: Memory; sharing: Sharing; share: boolean; tasters: PersonRef[] };
 /** A scan or an edit left halfway. The next one goes on from here. */
 type BottleDraft = {
   id: string; photos: ScanPhotos; scanned: boolean; fields: Record<string, string>; choice?: string | null;
@@ -180,6 +182,7 @@ export function BottleForm({ existing, collection, store, refresh }: {
       return;
     }
     closeDraft(draftKey);
+    if (!existing) await record.invite();
     await showSaved(refresh, route, existing ? detail : `#/record/${memory.id}`);
   }
 
@@ -287,6 +290,7 @@ export function BottleForm({ existing, collection, store, refresh }: {
 }
 
 function useMemoryDraft(bottleId: string, kept: Partial<RecordDraft>, existing?: MemoryEntry, publication?: Publication) {
+  const { account, notify } = useSession();
   const [memory, setMemory] = useState<Memory>(() => kept.memory ?? existing ?? {
     id: crypto.randomUUID(), bottleId, title: '', comment: '', date: localDate(),
     place: { region: '', exact: '' }, photos: [],
@@ -294,14 +298,28 @@ function useMemoryDraft(bottleId: string, kept: Partial<RecordDraft>, existing?:
   const savedSharing = existing?.pending ? existing.pending.sharing : publication?.sharing;
   const [sharing, setSharing] = useState(kept.sharing ?? savedSharing ?? defaultSharing);
   const [share, setShare] = useState(kept.share ?? Boolean(savedSharing));
+  const [tasters, setTasters] = useState(kept.tasters ?? []);
   // Only what the user changes: an untouched form starts afresh.
-  const [first] = useState({ memory, sharing, share });
+  const [first] = useState({ memory, sharing, share, tasters });
   useEffect(() => {
-    if (memory !== first.memory || sharing !== first.sharing || share !== first.share) Object.assign(kept, { memory, sharing, share });
-  }, [memory, sharing, share]);
+    if (memory !== first.memory || sharing !== first.sharing || share !== first.share || tasters !== first.tasters) {
+      Object.assign(kept, { memory, sharing, share, tasters });
+    }
+  }, [memory, sharing, share, tasters]);
   const photoUpload = usePhotoUpload((additional) =>
     setMemory((value) => ({ ...value, photos: [...value.photos, ...additional] })));
-  return { memory, setMemory, sharing, setSharing, share, setShare, ...photoUpload };
+  // Invitations are sent only after the memory is safely stored. They never travel with a copy of the memory.
+  async function invite() {
+    if (!account?.api || !tasters.length) return;
+    const synced = await finishSharedLook(account.store, memory.id).then(() => account.sync!(memory.id)).catch(() => false);
+    let failed = !synced;
+    if (synced) for (const person of tasters) {
+      try { await account.api.inviteTaster!(memory.id, person.id, crypto.randomUUID()); }
+      catch { failed = true; }
+    }
+    if (failed) notify('Record desat. No s’han pogut enviar totes les invitacions.');
+  }
+  return { memory, setMemory, sharing, setSharing, share, setShare, tasters, setTasters, editing: Boolean(existing), invite, ...photoUpload };
 }
 
 function trimmedMemory(memory: Memory) {
@@ -340,6 +358,7 @@ export function MemoryForm({ view, existing, publication, store, refresh }: {
       return;
     }
     closeDraft(draftKey);
+    await record.invite();
     await showSaved(refresh, route, `#/record/${memory.id}`);
   }
 
@@ -401,6 +420,7 @@ function MemoryFields({ record, bottleLabel, busy, compact }: {
     {compact ? <details className="editor-details"><summary>Data, lloc, valoració i fotos</summary>
       {details}{photos}
     </details> : details}
+    {account?.api && <Tasters memory={record.editing ? memory.id : undefined} selected={record.tasters} onChange={record.setTasters} />}
     <fieldset className="sharing">
       <legend><label className="switch"><input type="checkbox" role="switch" checked={share} onChange={(event) => setShare(event.target.checked)} /> Compartir al feed</label></legend>
       {share && <>
